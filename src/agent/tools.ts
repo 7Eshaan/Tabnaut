@@ -1,0 +1,205 @@
+/**
+ * The agent's tools. They only describe and validate; the work is done by an
+ * `AgentHost` (the browser in the panel, or a fake in tests). Tool results are
+ * plain text: what happened, then the updated page.
+ */
+import { tool } from 'ai';
+import { z } from 'zod';
+import type { PageAction } from '@/perception/types';
+
+/** A page action with a page-wide element ID (from the snapshot). */
+export type AgentAction = PageAction;
+
+export interface HostResult {
+  /** Text for the model: what happened, usually followed by the page. */
+  text: string;
+  /** False when the step failed (the text says why). */
+  ok?: boolean;
+  /** Whether the page visibly changed (actions only). */
+  changed?: boolean;
+  /** The page's address after the step, for loop detection. */
+  url?: string;
+}
+
+export interface AgentHost {
+  readPage(mode: 'elements' | 'text'): Promise<HostResult>;
+  extract(query: string): Promise<HostResult>;
+  act(action: AgentAction): Promise<HostResult>;
+  navigate(url: string): Promise<HostResult>;
+  back(): Promise<HostResult>;
+  waitFor(condition: { text?: string; gone?: boolean; seconds?: number }): Promise<HostResult>;
+  askUser(question: string): Promise<string>;
+}
+
+/** Hooks the loop uses to pause, watch for loops and finish. */
+export interface ToolHooks {
+  /** Waits while the task is paused; throws when it's stopped. */
+  beforeStep(): Promise<void>;
+  /** Adds a warning to the result, or stops the task, if the agent is going in circles. */
+  afterStep(tool: string, input: unknown, result: HostResult, callId: string): string;
+  finish(summary: string, success: boolean): void;
+  /** Turns a host failure into text for the model; rethrows when the task was stopped. */
+  failure(error: unknown, callId: string): string;
+}
+
+const id = z.number().int().positive().describe('Element ID from the latest page content');
+
+export function agentTools(host: AgentHost, hooks: ToolHooks) {
+  const run = async (
+    name: string,
+    input: unknown,
+    callId: string,
+    step: () => Promise<HostResult>,
+  ) => {
+    await hooks.beforeStep();
+    let result: HostResult;
+    try {
+      result = await step();
+    } catch (error) {
+      return hooks.failure(error, callId);
+    }
+    return hooks.afterStep(name, input, result, callId);
+  };
+
+  return {
+    read_page: tool({
+      description:
+        "Reads the page in the user's tab. 'elements' shows the structure, links, buttons and form fields with their IDs and current values (what's on screen first). 'text' returns the main text of an article or document.",
+      inputSchema: z.object({
+        mode: z
+          .enum(['elements', 'text'])
+          .describe("'elements' to act on the page, 'text' to read it"),
+      }),
+      execute: (input, { toolCallId }) =>
+        run('read_page', input, toolCallId, () => host.readPage(input.mode)),
+    }),
+    extract: tool({
+      description:
+        'Searches the whole page, including parts left out of the snapshot, for lines containing the query (words or a phrase), with their element IDs. Use it to find something on a long page.',
+      inputSchema: z.object({ query: z.string().min(1).describe('Words to look for') }),
+      execute: (input, { toolCallId }) =>
+        run('extract', input, toolCallId, () => host.extract(input.query)),
+    }),
+    click: tool({
+      description:
+        'Clicks an element: a link, button, checkbox, tab, menu item or any clickable item.',
+      inputSchema: z.object({ id }),
+      execute: (input, { toolCallId }) =>
+        run('click', input, toolCallId, () => host.act({ type: 'click', id: input.id })),
+    }),
+    type: tool({
+      description:
+        'Types text into a text field, replacing what is there unless clear is false. Set press_enter to submit afterwards (for search boxes).',
+      inputSchema: z.object({
+        id,
+        text: z.string().describe('The text to type'),
+        clear: z.boolean().optional().describe('Replace the current text (default true)'),
+        press_enter: z.boolean().optional().describe('Press Enter after typing'),
+      }),
+      execute: (input, { toolCallId }) =>
+        run('type', input, toolCallId, async () => {
+          const typed = await host.act({
+            type: 'type',
+            id: input.id,
+            text: input.text,
+            clear: input.clear ?? true,
+          });
+          if (!input.press_enter || typed.ok === false) return typed;
+          const pressed = await host.act({ type: 'press_key', id: input.id, key: 'Enter' });
+          const first = typed.text.split('\n\n')[0] ?? '';
+          return { ...pressed, text: `${first}\n${pressed.text}`, changed: true };
+        }),
+    }),
+    select: tool({
+      description: 'Chooses an option in a native dropdown (a combobox that lists its options).',
+      inputSchema: z.object({ id, option: z.string().describe('The option label to choose') }),
+      execute: (input, { toolCallId }) =>
+        run('select', input, toolCallId, () =>
+          host.act({ type: 'select', id: input.id, option: input.option }),
+        ),
+    }),
+    scroll: tool({
+      description:
+        'Scrolls the page, or the scrollable area containing an element. With only an id, scrolls that element into view.',
+      inputSchema: z.object({
+        direction: z.enum(['up', 'down', 'top', 'bottom']).optional(),
+        id: id.optional(),
+      }),
+      execute: (input, { toolCallId }) =>
+        run('scroll', input, toolCallId, () =>
+          host.act({
+            type: 'scroll',
+            ...(input.id !== undefined ? { id: input.id } : {}),
+            ...(input.direction || input.id === undefined
+              ? { direction: input.direction ?? 'down' }
+              : {}),
+          }),
+        ),
+    }),
+    press_key: tool({
+      description:
+        'Presses a key or shortcut, such as Enter, Escape, Tab, ArrowDown or Control+a, on an element or on whatever has focus.',
+      inputSchema: z.object({ key: z.string().min(1), id: id.optional() }),
+      execute: (input, { toolCallId }) =>
+        run('press_key', input, toolCallId, () =>
+          host.act({
+            type: 'press_key',
+            key: input.key,
+            ...(input.id !== undefined ? { id: input.id } : {}),
+          }),
+        ),
+    }),
+    navigate: tool({
+      description: 'Opens a web address (http or https) in the current tab.',
+      inputSchema: z.object({
+        url: z.string().describe('The full address, e.g. https://example.com'),
+      }),
+      execute: (input, { toolCallId }) =>
+        run('navigate', input, toolCallId, () => host.navigate(input.url)),
+    }),
+    back: tool({
+      description: "Goes back to the previous page in the tab's history.",
+      inputSchema: z.object({}),
+      execute: (input, { toolCallId }) => run('back', input, toolCallId, () => host.back()),
+    }),
+    wait_for: tool({
+      description:
+        'Waits until text appears on the page (or disappears, with gone), up to 15 seconds; or just waits a number of seconds.',
+      inputSchema: z.object({
+        text: z.string().optional(),
+        gone: z.boolean().optional(),
+        seconds: z.number().min(0.5).max(15).optional(),
+      }),
+      execute: (input, { toolCallId }) =>
+        run('wait_for', input, toolCallId, () => host.waitFor(input)),
+    }),
+    ask_user: tool({
+      description:
+        'Asks the user a question and waits for the answer. Use it for missing information, unclear requests, and to confirm anything hard to undo.',
+      inputSchema: z.object({ question: z.string().min(1) }),
+      execute: async (input, { toolCallId }) => {
+        await hooks.beforeStep();
+        try {
+          const answer = await host.askUser(input.question);
+          return `The user answered: ${JSON.stringify(answer)}`;
+        } catch (error) {
+          return hooks.failure(error, toolCallId);
+        }
+      },
+    }),
+    done: tool({
+      description:
+        'Ends the task. Give a short summary for the user of what was done (or found), and whether the task succeeded.',
+      inputSchema: z.object({
+        summary: z.string().min(1),
+        success: z.boolean(),
+      }),
+      execute: async (input) => {
+        hooks.finish(input.summary, input.success);
+        return 'Task finished.';
+      },
+    }),
+  };
+}
+
+export type AgentTools = ReturnType<typeof agentTools>;

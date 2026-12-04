@@ -38,7 +38,17 @@ export default defineConfig({
     // `tabs` shows the current tab's address (to offer "Allow on this site");
     // `scripting` injects the page reader on demand. Page access itself is
     // granted per site at runtime, never at install.
-    permissions: ['storage', 'scripting', 'tabs'],
+    permissions: [
+      'storage',
+      'scripting',
+      'tabs',
+      // Trusted input (Chrome only). Chrome can't grant `debugger` at runtime,
+      // so it's left out of store builds; build with TABNAUT_TRUSTED_INPUT=1
+      // to include it. E2E builds include it to test that code path.
+      ...(browser !== 'firefox' && (mode === 'e2e' || process.env.TABNAUT_TRUSTED_INPUT === '1')
+        ? ['debugger']
+        : []),
+    ],
     optional_host_permissions: ['<all_urls>'],
     // E2E builds (`--mode e2e`, in .output/*-e2e) can read the local test
     // servers without a permission prompt, which automation can't click.

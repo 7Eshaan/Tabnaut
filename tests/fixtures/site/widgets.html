@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Workspace settings</title>
+    <style>
+    body {
+      min-height: 1400px;
+    }
+    .banner {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 16px;
+      background: #222;
+      color: #fff;
+    }
+    #save {
+      position: fixed;
+      bottom: 20px;
+      right: 40px;
+    }
+    [role="listbox"] {
+      border: 1px solid #999;
+      margin: 0;
+      padding: 4px;
+      list-style: none;
+    }
+    [role="option"][aria-selected="true"] {
+      background: #ddd;
+    }
+    [contenteditable] {
+      border: 1px solid #999;
+      min-height: 3em;
+      padding: 4px;
+    }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Workspace settings</h1>
+      <div role="tablist" aria-label="Settings sections">
+        <button
+          type="button"
+          role="tab"
+          id="tab-general"
+          aria-selected="true"
+          aria-controls="panel-general"
+        >
+          General
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="tab-advanced"
+          aria-selected="false"
+          aria-controls="panel-advanced"
+        >
+          Advanced
+        </button>
+      </div>
+      <section id="panel-general" role="tabpanel" aria-labelledby="tab-general">
+        <span id="city-label">Office city</span>
+        <div
+          id="city"
+          role="combobox"
+          tabindex="0"
+          aria-labelledby="city-label"
+          aria-expanded="false"
+          aria-controls="cities"
+        >
+          Choose a city
+        </div>
+        <div id="cities" role="listbox" aria-label="Cities" hidden></div>
+        <p id="notes-label">Team notes</p>
+        <!-- biome-ignore lint/a11y/useSemanticElements: a rich-text editor is a contenteditable element, not a textarea. -->
+        <div
+          id="notes"
+          contenteditable="true"
+          tabindex="0"
+          role="textbox"
+          aria-multiline="true"
+          aria-labelledby="notes-label"
+        ></div>
+        <p id="notes-count">0 characters</p>
+        <button type="button" id="tips-button" aria-expanded="false">Show tips</button>
+        <div id="tips" hidden>Tip: press Escape to close this.</div>
+      </section>
+      <section id="panel-advanced" role="tabpanel" aria-labelledby="tab-advanced" hidden>
+        <button type="button" id="beta" role="switch" aria-checked="false">Beta features</button>
+        <button type="button" id="trusted">Verify you're human</button>
+        <p id="trusted-status" role="status"></p>
+      </section>
+      <button type="button" id="report-button">Load report</button>
+      <div id="report" aria-live="polite"></div>
+      <p id="saved" role="status"></p>
+    </main>
+    <button type="button" id="save">Save settings</button>
+    <section class="banner" id="banner" aria-label="Cookie notice">
+      We use cookies to keep you signed in.
+      <button type="button" id="accept">Accept cookies</button>
+    </section>
+    <script type="module" src="./widgets.ts"></script>
+  </body>
+</html>

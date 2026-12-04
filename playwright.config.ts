@@ -5,8 +5,8 @@ import { defineConfig } from '@playwright/test';
  * Chromium is driven by Playwright; Firefox by Selenium over WebDriver BiDi,
  * because Playwright cannot load extensions into Firefox.
  *
- * The perception projects run the built page reader in plain Chromium and
- * Firefox pages (no extension), against the fixture site.
+ * The perception projects run the built page reader and page actions in plain
+ * Chromium and Firefox pages (no extension), against the fixture site.
  */
 export default defineConfig({
   testDir: 'tests/e2e',
@@ -21,12 +21,12 @@ export default defineConfig({
     { name: 'firefox', testMatch: /firefox\.spec\.ts$/ },
     {
       name: 'perception-chromium',
-      testMatch: /perception\.spec\.ts$/,
+      testMatch: /(perception|actions)\.spec\.ts$/,
       use: { browserName: 'chromium' },
     },
     {
       name: 'perception-firefox',
-      testMatch: /perception\.spec\.ts$/,
+      testMatch: /(perception|actions)\.spec\.ts$/,
       use: { browserName: 'firefox' },
     },
     // Live public pages; opt-in with `pnpm measure:pages`.

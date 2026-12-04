@@ -101,3 +101,48 @@ export function replyModel(text: string) {
     }),
   });
 }
+
+export interface ScriptedStep {
+  text?: string;
+  calls?: Array<{ name: string; input: Record<string, unknown> }>;
+}
+
+/**
+ * A mock streaming model that plays one scripted step per call, then answers
+ * "All done." once the script runs out. `doStreamCalls` records each prompt.
+ */
+export function scriptedModel(steps: ScriptedStep[]) {
+  let call = 0;
+  return new MockLanguageModelV4({
+    // biome-ignore lint/suspicious/noExplicitAny: test double for the provider stream protocol
+    doStream: async (): Promise<any> => {
+      const step = steps[call] ?? { text: 'All done.' };
+      call++;
+      const parts: StreamPart[] = [{ type: 'stream-start', warnings: [] }];
+      if (step.text) {
+        parts.push(
+          { type: 'text-start', id: 't' },
+          { type: 'text-delta', id: 't', delta: step.text },
+          { type: 'text-end', id: 't' },
+        );
+      }
+      (step.calls ?? []).forEach((toolCall, index) => {
+        parts.push({
+          type: 'tool-call',
+          toolCallId: `call-${call}-${index}`,
+          toolName: toolCall.name,
+          input: JSON.stringify(toolCall.input),
+        });
+      });
+      const usesTools = (step.calls ?? []).length > 0;
+      parts.push({
+        type: 'finish',
+        finishReason: usesTools
+          ? { unified: 'tool-calls', raw: 'tool_calls' }
+          : { unified: 'stop', raw: 'stop' },
+        usage,
+      });
+      return stream(parts);
+    },
+  });
+}

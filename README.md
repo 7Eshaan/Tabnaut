@@ -12,9 +12,10 @@
 
 ---
 
-> **Status: Phase 2 (perception).** Tabnaut can read the page you're on, show you exactly what
-> it sees, and answer questions about it. It can't click or type yet. See the
-> [roadmap](#roadmap).
+> **Status: Phase 3 (actions).** Tabnaut can carry out a task on the tab you're on: it reads the
+> page, clicks, types, chooses options, scrolls, presses keys, follows links and goes back, and
+> shows every step as it goes. Working across several tabs, and the full set of safety checks,
+> come next. See the [roadmap](#roadmap).
 
 The name is *tab* + *astronaut*: an agent that explores and navigates your tabs for you.
 
@@ -91,6 +92,32 @@ To see exactly what the model sees, click **Inspect page** (the scan icon in the
   images. Browsers only allow screenshots to extensions with access to all sites, so this button
   asks for that the first time.
 
+### Run a task
+
+Ask for something to be done on the page, for example *"Sign me up for the Pro plan as Ada,
+ada@example.com"* or *"Search for jackets and add the Trail Jacket to the cart"*. Tabnaut works
+step by step:
+
+- The panel lists each step as it happens (*Type "Ada" into textbox "Full name"*), with what came
+  of it. The page shows a coloured frame while Tabnaut works and briefly highlights each element
+  before acting on it.
+- **Pause** stops after the current step. **Take over** pauses and lets you use the page yourself;
+  **Hand back** tells the model you changed things, so it reads the page again. **Stop** ends the
+  task at once.
+- When it needs something from you (details it doesn't have, or a yes before anything hard to
+  undo), it asks in the panel and waits for your answer.
+- When a task reaches a site you haven't allowed, the panel asks first. If you say no, the task
+  doesn't touch that site.
+- It never types into password or payment-card fields; it asks you to fill those in.
+- If you close the panel mid-task, it offers to resume from the last finished step the next time
+  you open it.
+
+**Trusted input (Chrome, optional).** Some pages ignore clicks that scripts make, as some anti-bot
+checks do. Chrome can send real input through its debugger API, but Chrome can't ask for the
+`debugger` permission at runtime, and it shows a warning bar while it's in use. So it's left out of
+the normal build. To try it, build with `TABNAUT_TRUSTED_INPUT=1 pnpm build`, load that build, and
+turn on **Use trusted input** under *Agent* in Settings.
+
 To load a production build by hand:
 
 ```bash
@@ -108,12 +135,13 @@ pnpm build:all
 |---|---|
 | `pnpm dev` / `pnpm dev:firefox` | Dev build with hot reload in a fresh browser profile |
 | `pnpm build:all` | Production builds in `.output/chrome-mv3` and `.output/firefox-mv3` |
+| `TABNAUT_TRUSTED_INPUT=1 pnpm build` | A Chrome build that can use trusted input (adds the `debugger` permission) |
 | `pnpm zip:all` | Store-ready zips (plus the sources zip Mozilla asks for) |
 | `pnpm lint` / `pnpm lint:fix` | Biome lint and format check |
 | `pnpm lint:firefox` | Mozilla's add-on linter on the Firefox build |
 | `pnpm check` | Type check, including Svelte components |
 | `pnpm test` | Unit tests (Vitest) |
-| `pnpm test:e2e` | Builds the e2e variant, then runs the page reader and both extensions in real browsers |
+| `pnpm test:e2e` | Builds the e2e variant, then runs the page reader, page actions, both extensions and the agent's fixture tasks in real browsers |
 | `pnpm measure:pages` | Measures snapshots of a few live public sites against the token budget (needs the network) |
 | `pnpm icons` | Renders `src/assets/icon.svg` into the PNG icon sizes |
 
@@ -125,11 +153,35 @@ The e2e tests need no API keys and cost nothing:
 
 - A mock OpenAI-compatible server on `127.0.0.1` stands in for the model.
 - A fixture site, served by Vite, has React and Vue forms, a large table, modal dialogs, open and
-  closed shadow roots, same-origin and cross-origin frames, visibility edge cases, an article and
-  a very long page.
-- `pnpm test:e2e` uses an e2e build (`.output/*-e2e`), which differs from the real one in a single
-  way: it may read `127.0.0.1` without asking, because automation can't click a permission prompt.
-  In Firefox, the tests also run the real **Allow** flow on another host.
+  closed shadow roots, same-origin and cross-origin frames, visibility edge cases, an article, a
+  very long page, a small shop (search, results, product and cart), and a page of harder widgets:
+  tabs, a keyboard-driven combobox, a rich-text editor, late-loading content, a button under a
+  cookie banner, and a button that ignores script clicks.
+- `pnpm test:e2e` uses an e2e build (`.output/*-e2e`), which differs from the real one in two ways:
+  it may read `127.0.0.1` without asking, because automation can't click a permission prompt, and
+  the Chrome build includes trusted input so that path is tested. In Firefox, the tests also run
+  the real **Allow** flow on another host.
+
+### Agent fixture tasks
+
+The e2e suite runs 16 scripted tasks through the whole extension: the panel, the agent loop, the
+tools, and the page. The model is the mock server playing a fixed script, which fills in element
+IDs from the page content it's sent, so these tests measure the browser side (reading, acting,
+checking, controls), not a model's judgment. Each run writes
+`test-results/agent-tasks-<browser>.md` with the success rate.
+
+| Browser | Tasks passed |
+|---|---|
+| Chromium | 15/15 (100%) |
+| Firefox | 15/15 (100%) |
+
+The tasks cover React and Vue forms, a custom combobox, a closed shadow root, a cross-origin
+iframe, refusing a card-number field, search with Enter then a page load, going back, finding an
+item far down a long page, waiting for late content, keyboard input and a rich-text editor, a
+button covered by a cookie banner, a modal dialog, asking the user, and asking for access to a new
+site. Two are browser-specific: trusted input runs only in Chrome, and accepting a new site's
+permission prompt can only be automated in Firefox. Separate tests cover stop, take over, and
+resuming after the panel closes.
 
 To check the provider layer against a real local model, run the live test with a model you've
 pulled in Ollama:
@@ -156,11 +208,13 @@ src/
     sidepanel/           the panel UI: Chrome side panel and Firefox sidebar
     options/             the settings page
   background/            background logic, kept free of browser globals so it's testable
-  chat/                  chat turns, message types and session storage
+  agent/                 the agent loop, its tools, controls, loop guard and checkpoints
+  chat/                  message types and session storage
   llm/                   model creation, model lists, the network guard, error messages
-  perception/            page snapshots: walking the DOM, roles and names, frames, the token
-                         budget, readable text and the label overlay
-  page/                  the panel side: current tab, site access, injection, screenshots
+  perception/            in the page: snapshots (walking the DOM, roles and names, frames, the
+                         token budget, readable text), actions and their checks, and overlays
+  page/                  the panel side: current tab, site access, injection, screenshots,
+                         running actions and trusted input
   platform/              the small amount of browser-specific code
   shared/                provider settings, messaging types and helpers
   ui/                    shared theme and icons
@@ -170,7 +224,7 @@ tests/
   unit/                  Vitest
   e2e/                   Playwright (Chromium) and Selenium over WebDriver BiDi (Firefox),
                          plus a mock OpenAI-compatible server
-  fixtures/site/         pages the page-reading tests run against
+  fixtures/site/         pages the page-reading, action and agent tests run against
   real-world/            opt-in measurements on live sites
 patches/                 a small security patch to Readability
 ```
@@ -185,10 +239,30 @@ Each choice below comes with its main trade-off.
 - **Svelte 5 for the panel.** It produces small bundles and readable components. Svelte's
   `fragments: 'tree'` mode is on, so the panel never writes `innerHTML`, which keeps Mozilla's
   linter clean. *Trade-off:* a smaller ecosystem than React.
-- **The agent loop will run in the panel page.** Chrome's service worker and Firefox's event page
-  can both be shut down when idle. The panel page stays alive while it's open, and the agent should
-  only run while you can see it anyway. Task state is saved after every step so it can resume.
-  *Trade-off:* closing the panel pauses the task.
+- **The agent loop runs in the panel page.** Chrome's service worker and Firefox's event page can
+  both be shut down when idle. The panel page stays alive while it's open, and the agent should
+  only run while you can see it anyway. A checkpoint is saved to `storage.session` after every
+  step, so a task can resume. *Trade-off:* closing the panel interrupts the task.
+- **Tabnaut's own loop, one model call per step.** Rather than letting the SDK run tool calls in a
+  loop, Tabnaut makes one call per step and runs one tool at a time. That gives it a place between
+  steps to pause, hand over, save a checkpoint, check for loops, and drop old page snapshots from
+  the conversation (only the newest is kept, so long tasks don't fill the context window).
+  *Trade-off:* more code to own than the SDK's built-in multi-step mode.
+- **Every action reports what it changed.** Actions watch the page (DOM changes, the URL, focus,
+  dialogs, scroll position and the element's own state) until it has been quiet for 150 ms, then
+  say what happened: *"It is now checked."*, *"The dialog closed."*, or *"Nothing visible
+  changed."* The model gets the updated page with every result, so it never has to guess.
+- **Synthetic input first, with fallbacks.** Clicks are dispatched at the element's real on-screen
+  point, and Tabnaut notes when something else covers it. Typing uses the browser's own text
+  insertion, which React and Vue notice, and falls back to the native value setter plus input
+  events. Pressing Enter submits the form, Escape closes dialogs. *Trade-off:* script-made events
+  are marked untrusted, and a few pages ignore them, hence the optional trusted input above.
+- **Trusted input is a build option, not a setting everyone gets.** Chrome can't grant `debugger`
+  as an optional permission, and it warns about it at install. Shipping it to everyone for the rare
+  page that needs it would be the wrong trade. Firefox has no equivalent for extensions.
+- **A loop guard and a step limit.** The same action on the same page three times gets a warning to
+  the model, and five stops the task; so do eight actions in a row that change nothing. A task
+  stops after 30 steps and says how far it got.
 - **Chrome 148+ and Firefox 140+.** From Chrome 148, Chrome supports the promise-based `browser.*`
   namespace that Firefox uses, so no polyfill is needed. *Trade-off:* users on older browsers are
   left out.
@@ -230,7 +304,8 @@ Each choice below comes with its main trade-off.
   across frames.
 - **Page content is marked as untrusted.** Tool results are wrapped in a `page_content` block
   that the page can't close early, text that looks like a control line is escaped, and the system
-  prompt says page content is information, not instructions. Phase 4 adds the hard guarantees.
+  prompt says page content is information, not instructions. The agent also asks before anything
+  hard to undo and never types into password or card fields. Phase 4 adds the hard guarantees.
 - **TypeScript 6, not 7**, because `svelte-check` does not support the TypeScript 7 native compiler
   yet.
 
@@ -241,7 +316,7 @@ Each choice below comes with its main trade-off.
 | 0 | Foundations: build, panel, tests, CI | ✅ Done |
 | 1 | Model providers and chat | ✅ Done |
 | 2 | Perception: reading pages compactly | ✅ Done |
-| 3 | Actions and the single-tab agent loop | |
+| 3 | Actions and the single-tab agent loop | ✅ Done |
 | 4 | Safety hardening and prompt-injection tests | |
 | 5 | Multiple tabs and task memory | |
 | 6 | Evaluation suite across models and browsers | |
@@ -252,7 +327,7 @@ Each choice below comes with its main trade-off.
 
 Tabnaut has no server and collects no analytics. API keys stay in your browser's local extension
 storage and are sent only to the provider they belong to. Tabnaut reads only the sites you've
-allowed, and only when you ask about a page. Your chat messages and the page content it reads go
+allowed, and only while answering a question or working on a task you gave it. Your chat messages and the page content it reads go
 to the model provider **you** configured and nowhere else. If you use a local model, nothing
 leaves your machine.
 

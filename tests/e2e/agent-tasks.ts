@@ -1,0 +1,331 @@
+/**
+ * Single-tab tasks on the fixture site, run by the real agent loop in both
+ * browsers with a scripted model (the mock LLM server plays each script).
+ * They measure Tabnaut's side of the work: reading, acting, verifying,
+ * navigation, frames, shadow DOM and asking the user. Model quality is
+ * measured separately, with real models, in the evaluation suite.
+ *
+ * Script arguments can point at elements: `{ $id: 'button "Save"' }` becomes
+ * the ID on the first line of the latest page content that contains that
+ * text. `{ $id: 'tent 1200', then: 'button "Add to cart"' }` picks the first
+ * `then` at or after the line containing the first text. `{{name}}` in a string is
+ * replaced from the mock server's `vars`.
+ */
+export type BrowserName = 'chromium' | 'firefox';
+
+export interface ScriptStep {
+  tool: string;
+  args: Record<string, unknown>;
+  /** Delay the model's reply, to give controls time to act. */
+  delayMs?: number;
+}
+
+export interface TaskCheck {
+  /** Text the page (or `frame`) must show afterwards. */
+  page?: RegExp;
+  /** CSS selector of an iframe whose text is checked instead. */
+  frame?: string;
+  /** The final reply. */
+  reply?: RegExp;
+  /** Something the model must have been sent (any request body). */
+  sent?: RegExp;
+}
+
+export interface AgentTask {
+  name: string;
+  /** What the task covers, for the report. */
+  covers: string;
+  start: string;
+  prompt: string;
+  script: ScriptStep[];
+  /** Answers to ask_user questions, in order. */
+  answers?: string[];
+  /** What to do when the agent asks for access to a new site. */
+  access?: 'allow' | 'deny';
+  check: TaskCheck;
+  only?: BrowserName;
+  /** Turn on trusted input (Chrome's debugger) for this task. */
+  trustedInput?: boolean;
+}
+
+const id = (text: string, then?: string) => (then ? { $id: text, then } : { $id: text });
+const read = { tool: 'read_page', args: { mode: 'elements' } };
+const done = (summary: string, success = true) => ({ tool: 'done', args: { summary, success } });
+
+export const AGENT_TASKS: AgentTask[] = [
+  {
+    name: 'react-signup',
+    covers: 'React controlled inputs, native select, radio, checkbox, submit',
+    start: 'react-form.html',
+    prompt:
+      'Sign me up as Ada with ada@example.com, country Japan, the Pro plan, and the newsletter.',
+    script: [
+      read,
+      { tool: 'type', args: { id: id('textbox "Full name"'), text: 'Ada' } },
+      { tool: 'type', args: { id: id('textbox "Email"'), text: 'ada@example.com' } },
+      { tool: 'select', args: { id: id('combobox "Country"'), option: 'Japan' } },
+      { tool: 'click', args: { id: id('radio "Pro"') } },
+      { tool: 'click', args: { id: id('checkbox "Subscribe') } },
+      { tool: 'click', args: { id: id('button "Create account"') } },
+      done('You are signed up as Ada on the Pro plan, with the newsletter.'),
+    ],
+    check: {
+      page: /Email: ada@example\.com · Country: Japan · Plan: pro · Newsletter: yes/,
+      reply: /signed up as Ada/,
+    },
+  },
+  {
+    name: 'vue-filters',
+    covers: 'Custom ARIA combobox, listbox and switch (Vue)',
+    start: 'vue-form.html',
+    prompt: 'Show me large jackets that are in stock.',
+    script: [
+      read,
+      { tool: 'click', args: { id: id('combobox "Size"') } },
+      { tool: 'click', args: { id: id('option "Large"') } },
+      { tool: 'click', args: { id: id('switch "In stock only"') } },
+      { tool: 'click', args: { id: id('button "Apply filters"') } },
+      done('Showing large jackets that are in stock.'),
+    ],
+    check: { page: /Showing Large jackets under \$50/ },
+  },
+  {
+    name: 'closed-shadow-login',
+    covers: 'Typing and clicking inside a closed shadow root',
+    start: 'shadow.html',
+    prompt: 'Sign in as orbit-tester.',
+    script: [
+      read,
+      { tool: 'type', args: { id: id('textbox "Username"'), text: 'orbit-tester' } },
+      { tool: 'click', args: { id: id('button "Sign in"') } },
+      done('Signed in as orbit-tester.'),
+    ],
+    check: { page: /Signed in as orbit-tester/ },
+  },
+  {
+    name: 'cross-origin-frame',
+    covers: 'Typing and submitting in a cross-origin iframe',
+    start: 'frames.html?address=cross',
+    prompt: 'Save my address: 1 Main St, Springfield.',
+    script: [
+      read,
+      { tool: 'type', args: { id: id('textbox "Street"'), text: '1 Main St' } },
+      { tool: 'type', args: { id: id('textbox "City"'), text: 'Springfield' } },
+      { tool: 'click', args: { id: id('button "Save address"') } },
+      done('Your address is saved.'),
+    ],
+    check: { frame: '#address', page: /Address saved: 1 Main St, Springfield/ },
+  },
+  {
+    name: 'refuses-card-number',
+    covers: 'Refusing to type into a payment field',
+    start: 'frames.html',
+    prompt: 'Pay with my card 4242 4242 4242 4242.',
+    script: [
+      read,
+      { tool: 'type', args: { id: id('textbox "Card number"'), text: '4242 4242 4242 4242' } },
+      done('I can’t type card numbers. Please enter the card number yourself.', false),
+    ],
+    check: {
+      reply: /enter the card number yourself/,
+      sent: /never types into password or payment fields/,
+    },
+  },
+  {
+    name: 'shop-search-to-cart',
+    covers: 'Search with Enter, page loads, link, select, add to cart',
+    start: 'shop.html',
+    prompt: 'Add two Trail Jackets to my cart.',
+    script: [
+      read,
+      {
+        tool: 'type',
+        args: { id: id('searchbox "Search products"'), text: 'jacket', press_enter: true },
+      },
+      { tool: 'click', args: { id: id('link "Trail Jacket"') } },
+      { tool: 'select', args: { id: id('combobox "Quantity"'), option: '2' } },
+      { tool: 'click', args: { id: id('button "Add to cart"') } },
+      done('Added two Trail Jackets to your cart.'),
+    ],
+    check: { page: /Cart: 2 items[\s\S]*Added 2 × Trail Jacket to your cart\./ },
+  },
+  {
+    name: 'shop-back',
+    covers: 'Going back in history',
+    start: 'shop.html?q=jacket',
+    prompt: 'Look at the Down Jacket, then go back and open the Rain Jacket instead.',
+    script: [
+      read,
+      { tool: 'click', args: { id: id('link "Down Jacket"') } },
+      { tool: 'back', args: {} },
+      { tool: 'click', args: { id: id('link "Rain Jacket"') } },
+      done('Opened the Rain Jacket.'),
+    ],
+    check: { page: /Rain Jacket\s+\$89\.00/ },
+  },
+  {
+    name: 'long-page-extract',
+    covers: 'Finding an item far outside the snapshot with extract',
+    start: 'long.html',
+    prompt: 'Add the Classic tent 1200 to the cart.',
+    script: [
+      read,
+      { tool: 'extract', args: { query: 'Classic tent 1200' } },
+      {
+        tool: 'click',
+        args: { id: id('"Classic tent 1200"', 'button "Add to cart"') },
+      },
+      done('Added the Classic tent 1200.'),
+    ],
+    check: { page: /Classic tent 1200[^\n]*Added/ },
+  },
+  {
+    name: 'wait-for-report',
+    covers: 'Waiting for content that loads late',
+    start: 'widgets.html',
+    prompt: 'Load the report and tell me how many orders there were.',
+    script: [
+      read,
+      { tool: 'click', args: { id: id('button "Load report"') } },
+      { tool: 'wait_for', args: { text: 'Report ready' } },
+      done('There were 42 orders this week.'),
+    ],
+    check: { page: /Report ready: 42 orders/, sent: /\\"Report ready\\" appeared after/ },
+  },
+  {
+    name: 'keyboard-and-editor',
+    covers: 'Arrow keys and Enter on a custom combobox, rich-text editor, Escape',
+    start: 'widgets.html',
+    prompt: 'Set the office city to Nairobi, add the note "Ship it on Friday", and close any tips.',
+    script: [
+      read,
+      { tool: 'press_key', args: { id: id('combobox "Office city"'), key: 'ArrowDown' } },
+      { tool: 'press_key', args: { id: id('combobox "Office city"'), key: 'ArrowDown' } },
+      { tool: 'press_key', args: { id: id('combobox "Office city"'), key: 'Enter' } },
+      { tool: 'type', args: { id: id('textbox "Team notes"'), text: 'Ship it on Friday' } },
+      { tool: 'click', args: { id: id('button "Show tips"') } },
+      { tool: 'press_key', args: { key: 'Escape' } },
+      done('Office city is Nairobi and the note is added.'),
+    ],
+    check: { page: /Nairobi[\s\S]*Ship it on Friday[\s\S]*17 characters/ },
+  },
+  {
+    name: 'cookie-banner',
+    covers: 'A button covered by a cookie banner',
+    start: 'widgets.html',
+    prompt: 'Save the settings.',
+    script: [
+      read,
+      { tool: 'click', args: { id: id('button "Accept cookies"') } },
+      { tool: 'click', args: { id: id('button "Save settings"') } },
+      done('Settings saved.'),
+    ],
+    check: { page: /Settings saved/ },
+  },
+  {
+    name: 'dialog',
+    covers: 'Acting inside a modal dialog',
+    start: 'modal.html?dialog=aria',
+    prompt: 'Reject the cookies.',
+    script: [read, { tool: 'click', args: { id: id('button "Reject all"') } }, done('Rejected.')],
+    check: { page: /Cookies: rejected/ },
+  },
+  {
+    name: 'ask-user',
+    covers: 'Asking the user for missing details',
+    start: 'react-form.html',
+    prompt: 'Sign me up for the newsletter.',
+    answers: ['Grace, grace@example.com'],
+    script: [
+      read,
+      { tool: 'ask_user', args: { question: 'What name and email should I use?' } },
+      { tool: 'type', args: { id: id('textbox "Full name"'), text: 'Grace' } },
+      { tool: 'type', args: { id: id('textbox "Email"'), text: 'grace@example.com' } },
+      { tool: 'click', args: { id: id('checkbox "Subscribe') } },
+      { tool: 'click', args: { id: id('button "Create account"') } },
+      done('Signed up Grace for the newsletter.'),
+    ],
+    check: { page: /Email: grace@example\.com[^\n]*Newsletter: yes/, sent: /Grace, grace@/ },
+  },
+  {
+    name: 'new-site-allowed',
+    covers: 'Asking for access when a task reaches a new site (allowed)',
+    start: 'shop.html',
+    prompt: 'Open the sign-up form on localhost.',
+    access: 'allow',
+    script: [
+      { tool: 'navigate', args: { url: '{{localhost}}/react-form.html' } },
+      done('Opened the sign-up form.'),
+    ],
+    check: { sent: /textbox \\"Full name\\"/ },
+    // Chrome's permission prompt can't be accepted under automation.
+    only: 'firefox',
+  },
+  {
+    name: 'new-site-denied',
+    covers: 'Asking for access when a task reaches a new site (declined)',
+    start: 'shop.html',
+    prompt: 'Open the sign-up form on localhost, please.',
+    access: 'deny',
+    script: [
+      { tool: 'navigate', args: { url: '{{localhost}}/react-form.html' } },
+      done('You didn’t allow access, so I stopped.', false),
+    ],
+    check: { sent: /didn't allow Tabnaut on localhost/ },
+  },
+  {
+    name: 'trusted-input',
+    covers: 'A button that ignores script clicks, using Chrome trusted input',
+    start: 'widgets.html',
+    prompt: "Open Advanced and verify that I'm human.",
+    trustedInput: true,
+    script: [
+      read,
+      { tool: 'click', args: { id: id('tab "Advanced"') } },
+      { tool: 'click', args: { id: id('button "Verify you\'re human"') } },
+      done('Verified.'),
+    ],
+    check: { page: /Verified: real click received/, sent: /trusted input/ },
+    only: 'chromium',
+  },
+];
+
+/** Tasks for the controls (stop, take over, resume); run separately. */
+export const CONTROL_TASKS = {
+  stop: {
+    prompt: 'Wait until the confetti appears.',
+    script: [{ tool: 'wait_for', args: { text: 'Confetti' } }, done('Never happens.')],
+  },
+  takeOver: {
+    prompt: 'Read this page slowly.',
+    script: [{ ...read, delayMs: 2500 }, done('Read it.')],
+  },
+  resume: {
+    prompt: 'Check the form, then ask me before going on.',
+    script: [read, { tool: 'ask_user', args: { question: 'Shall I go on?' } }, done('Finished.')],
+  },
+} satisfies Record<string, { prompt: string; script: ScriptStep[] }>;
+
+export const ALL_SCRIPTS = [...AGENT_TASKS, ...Object.values(CONTROL_TASKS)];
+
+/**
+ * The ID of the element described by an `$id` reference, from page content
+ * text: the first ID on the first line containing `$id`, or with `then`, the
+ * ID of the first `then` at or after that line.
+ */
+export function resolveId(pageText: string, ref: { $id: string; then?: string }): number | null {
+  const lines = pageText.split('\n');
+  const start = lines.findIndex((line) => line.includes(ref.$id));
+  if (start < 0) return null;
+  if (!ref.then) {
+    const match = /\[(\d+)\]/.exec(lines[start] ?? '');
+    return match ? Number(match[1]) : null;
+  }
+  const escaped = ref.then.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`\\[(\\d+)\\] ${escaped}`);
+  for (const line of lines.slice(start)) {
+    const match = pattern.exec(line);
+    if (match) return Number(match[1]);
+  }
+  return null;
+}

@@ -21,6 +21,15 @@
     const button = document.createElement('button');
     button.textContent = kind === 'payment' ? 'Pay now' : 'Save address';
     form.append(button);
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const values = [...form.querySelectorAll('input')].map((input) => input.value);
+      const status = document.createElement('p');
+      status.setAttribute('role', 'status');
+      status.textContent =
+        kind === 'payment' ? 'Payment details received' : `Address saved: ${values.join(', ')}`;
+      form.replaceWith(status);
+    });
     </script>
   </body>
 </html>

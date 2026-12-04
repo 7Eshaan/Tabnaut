@@ -11,6 +11,10 @@ for (let i = 0; i < 1500; i++) {
   price.textContent = ` $${(10 + (i % 90)).toFixed(2)} · ${i % 3 === 0 ? 'In stock' : 'Ships in 2 days'}`;
   const add = document.createElement('button');
   add.textContent = 'Add to cart';
+  add.addEventListener('click', () => {
+    add.textContent = 'Added';
+    add.disabled = true;
+  });
   item.append(link, price, add);
   list?.append(item);
 }

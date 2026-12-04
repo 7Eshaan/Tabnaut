@@ -5,6 +5,7 @@ import { type CheckResult, checkText, checkTools } from '@/llm/connection-test';
 import { createModel } from '@/llm/create-model';
 import { describeError } from '@/llm/errors';
 import { listModels } from '@/llm/list-models';
+import { debuggerApi } from '@/page/trusted-input';
 import {
   defaultSettings,
   normaliseBaseURL,
@@ -33,6 +34,8 @@ let models = $state<string[]>([]);
 let modelsMessage = $state('');
 let loadingModels = $state(false);
 let check = $state<CheckState>({ state: 'idle' });
+// Only builds that include the debugger permission can offer trusted input.
+const canUseTrustedInput = debuggerApi() !== null;
 
 const info = $derived(PROVIDERS[selected]);
 const config = $derived(draft.providers[selected]);
@@ -63,6 +66,14 @@ async function save(event: SubmitEvent) {
   saveMessage = result.ok
     ? `Saved. Tabnaut will use ${info.label} · ${result.provider.model}.`
     : `Saved, but not ready yet: ${RESOLVE_MESSAGES[result.reason]}`;
+}
+
+async function setTrustedInput(event: Event) {
+  const enabled = (event.currentTarget as HTMLInputElement).checked;
+  const settings = await loadSettings();
+  settings.agent.trustedInput = enabled;
+  await saveSettings(settings);
+  draft.agent.trustedInput = enabled;
 }
 
 async function loadModels() {
@@ -259,6 +270,21 @@ async function testConnection() {
       {/if}
     </form>
 
+    {#if canUseTrustedInput}
+      <section class="agent" data-testid="agent-settings">
+        <h2>Agent</h2>
+        <label class="toggle">
+          <input type="checkbox" checked={draft.agent.trustedInput} onchange={setTrustedInput}>
+          Use trusted input (Chrome)
+        </label>
+        <p class="muted small">
+          Clicks and key presses go through Chrome's debugger, so they look exactly like your own.
+          Helps on sites that ignore script events. Chrome shows a "started debugging this browser"
+          bar while Tabnaut works.
+        </p>
+      </section>
+    {/if}
+
     <aside class="privacy">
       <h2>Privacy</h2>
       <p>
@@ -296,6 +322,17 @@ h1 {
 h2 {
   font-size: 15px;
   margin: 0 0 8px;
+}
+
+.agent {
+  margin-top: 28px;
+}
+
+.toggle {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 600;
 }
 
 .title p {

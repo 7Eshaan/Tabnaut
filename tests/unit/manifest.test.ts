@@ -49,6 +49,14 @@ describe('manifest config', () => {
       command: 'build',
     });
     expect(manifest.host_permissions).toEqual(['http://127.0.0.1/*']);
+    // ...and include Chrome's debugger, to test trusted input.
+    expect(manifest.permissions).toContain('debugger');
+  });
+
+  it('leaves the debugger permission out of store builds', async () => {
+    for (const browser of ['chrome', 'firefox'] as const) {
+      expect((await manifestFor(browser)).permissions).not.toContain('debugger');
+    }
   });
 
   it('keeps local-only files out of the sources zip Mozilla reviews', () => {

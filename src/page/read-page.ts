@@ -4,9 +4,21 @@
  * element IDs stay stable between snapshots.
  */
 import { type FormattedSnapshot, formatSnapshot } from '@/perception/format';
-import { type FrameResult, IdMap, mergeFrames, type PageSnapshot } from '@/perception/merge';
+import {
+  type ElementRef,
+  type FrameResult,
+  IdMap,
+  mergeFrames,
+  type PageSnapshot,
+} from '@/perception/merge';
 import { truncateToTokens } from '@/perception/tokens';
-import type { ControlNode, FrameSnapshot, ReadableText, SnapNode } from '@/perception/types';
+import type {
+  ControlNode,
+  FrameSnapshot,
+  ReadableText,
+  SnapNode,
+  SnapshotOptions,
+} from '@/perception/types';
 
 const SCRIPT = '/perception.js';
 
@@ -83,27 +95,35 @@ export class PageReader {
     return ids;
   }
 
+  /** Where a page-wide element ID points, if it came from a snapshot of this tab. */
+  resolve(tabId: number, id: number): ElementRef | undefined {
+    return this.#ids.get(tabId)?.resolve(id);
+  }
+
   /** Drops state for a closed tab. */
   forget(tabId: number): void {
     this.#ids.delete(tabId);
   }
 
-  async #inject(tabId: number, allFrames: boolean): Promise<void> {
+  async inject(tabId: number, frames: boolean | number[]): Promise<void> {
+    const target =
+      typeof frames === 'boolean' ? { tabId, allFrames: frames } : { tabId, frameIds: frames };
     try {
-      await browser.scripting.executeScript({ target: { tabId, allFrames }, files: [SCRIPT] });
+      await browser.scripting.executeScript({ target, files: [SCRIPT] });
     } catch (error) {
       throw toReadError(error);
     }
   }
 
   /** A snapshot of the tab's controls and text, formatted to fit `budget` tokens. */
-  async snapshot(tabId: number, budget?: number): Promise<PageRead> {
-    await this.#inject(tabId, true);
+  async snapshot(tabId: number, budget?: number, options: SnapshotOptions = {}): Promise<PageRead> {
+    await this.inject(tabId, true);
     let results: Array<{ frameId: number; result?: FrameSnapshot | null }>;
     try {
       results = await browser.scripting.executeScript({
         target: { tabId, allFrames: true },
-        func: () => globalThis.__tabnaut?.snapshot() ?? null,
+        func: (opts: SnapshotOptions) => globalThis.__tabnaut?.snapshot(opts) ?? null,
+        args: [options],
       });
     } catch (error) {
       throw toReadError(error);
@@ -121,7 +141,7 @@ export class PageReader {
 
   /** The page's main text (Readability), cut to about `budget` tokens. */
   async readText(tabId: number, budget = DEFAULT_TEXT_BUDGET): Promise<ReadText> {
-    await this.#inject(tabId, false);
+    await this.inject(tabId, false);
     let readable: ReadableText | undefined;
     try {
       const [first] = await browser.scripting.executeScript({

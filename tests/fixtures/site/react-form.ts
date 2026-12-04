@@ -38,7 +38,18 @@ function SignUp() {
     setDone(true);
   };
 
-  if (done) return h('main', null, h('h1', null, `Welcome, ${name}!`));
+  if (done) {
+    return h(
+      'main',
+      null,
+      h('h1', null, `Welcome, ${name}!`),
+      h(
+        'p',
+        { role: 'status' },
+        `Email: ${email} · Country: ${country} · Plan: ${plan} · Newsletter: ${newsletter ? 'yes' : 'no'}`,
+      ),
+    );
+  }
 
   return h(
     'main',

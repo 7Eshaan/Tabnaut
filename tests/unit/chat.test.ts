@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { runTurn, SYSTEM_PROMPT, toModelMessages } from '@/chat/run-turn';
+import { toModelMessages } from '@/agent/loop';
 import type { ChatMessage } from '@/chat/types';
 import { checkText, checkTools, TEST_LAUNCH_CODE } from '@/llm/connection-test';
-import { replyModel, textModel, toolCallingModel } from './helpers';
+import { replyModel, toolCallingModel } from './helpers';
 
 const message = (
   role: ChatMessage['role'],
@@ -13,37 +13,6 @@ const message = (
   role,
   text,
   status,
-});
-
-describe('runTurn', () => {
-  it('streams text pieces and returns the whole reply', async () => {
-    const model = textModel('Hello', ', ', 'astronaut');
-    const pieces: string[] = [];
-
-    const text = await runTurn({
-      model,
-      history: [message('user', 'Hi')],
-      onText: (delta) => pieces.push(delta),
-    });
-
-    expect(text).toBe('Hello, astronaut');
-    expect(pieces).toEqual(['Hello', ', ', 'astronaut']);
-    const call = model.doStreamCalls[0];
-    expect(call?.prompt[0]).toEqual({ role: 'system', content: SYSTEM_PROMPT });
-  });
-
-  it('rejects when stopped', async () => {
-    const controller = new AbortController();
-    controller.abort();
-    await expect(
-      runTurn({
-        model: textModel('never'),
-        history: [message('user', 'Hi')],
-        signal: controller.signal,
-        onText: () => {},
-      }),
-    ).rejects.toThrow();
-  });
 });
 
 describe('toModelMessages', () => {

@@ -3,9 +3,12 @@ import { test as base, expect } from '@playwright/test';
 import { Browser, Builder, By, Key, until, type WebDriver } from 'selenium-webdriver';
 import firefox from 'selenium-webdriver/firefox.js';
 import { GECKO_ID } from '../../src/shared/ids';
+import { defaultSettings } from '../../src/shared/providers';
 import { type FixtureSite, startFixtureSite } from '../fixtures/site-server';
+import { AGENT_TASKS, type AgentTask, CONTROL_TASKS } from './agent-tasks';
 import { MOCK_MODELS, type MockLlmServer, startMockLlmServer } from './mock-llm-server';
 import { builtExtension } from './paths';
+import { recordTask, writeTaskReport } from './task-report';
 
 /**
  * Firefox gives each extension a random internal UUID; this preference pins
@@ -266,4 +269,175 @@ test('a labeled screenshot asks for all-sites access, then captures', async ({ d
   await waitForText(driver, 'figure.shot figcaption', /^\d+ labels · \d+×\d+$/);
   const caption = await driver.findElement(By.css('figure.shot figcaption')).getText();
   expect(Number(caption.split(' ')[0])).toBeGreaterThanOrEqual(8);
+});
+
+/** Points the extension at the mock model. Run from an extension page. */
+async function useMockModel(driver: WebDriver, llm: MockLlmServer) {
+  const settings = defaultSettings();
+  settings.activeProvider = 'openai-compatible';
+  settings.providers['openai-compatible'] = {
+    apiKey: '',
+    model: 'mock-model',
+    baseURL: llm.baseURL,
+  };
+  await driver.get(extensionUrl('options.html'));
+  await driver.executeAsyncScript(
+    'const [value, done] = arguments; browser.storage.local.set({ settings: value }).then(() => done(true));',
+    settings,
+  );
+}
+
+async function sendTask(driver: WebDriver, text: string) {
+  const composer = await driver.wait(
+    until.elementLocated(By.css('textarea[aria-label="Message to Tabnaut"]:enabled')),
+    10_000,
+  );
+  await composer.clear();
+  await composer.sendKeys(text, Key.ENTER);
+}
+
+async function lastReplyStatus(driver: WebDriver): Promise<string | null> {
+  const replies = await driver.findElements(By.css('[data-testid="message"]'));
+  return (await replies.at(-1)?.getAttribute('data-status')) ?? null;
+}
+
+/** Waits for the reply to finish, answering questions and access prompts on the way. */
+async function finishTask(
+  driver: WebDriver,
+  { answers = [], access }: Pick<AgentTask, 'answers' | 'access'>,
+  timeout = 45_000,
+) {
+  const pending = [...answers];
+  let status: string | null = null;
+  await driver
+    .wait(async () => {
+      status = await lastReplyStatus(driver);
+      if (status !== 'streaming') return status === 'done';
+      const [prompt] = await driver.findElements(By.css('[data-testid="agent-prompt"]'));
+      if (prompt) {
+        const kind = await prompt.getAttribute('data-kind');
+        const answer = pending[0];
+        if (kind === 'question' && answer !== undefined) {
+          pending.shift();
+          await sendTask(driver, answer);
+        } else if (kind === 'access' && access) {
+          const label =
+            access === 'allow'
+              ? './/button[starts-with(normalize-space(), "Allow on")]'
+              : './/button[normalize-space()="Don’t allow"]';
+          await prompt.findElement(By.xpath(label)).click();
+        }
+      }
+      return false;
+    }, timeout)
+    .catch(() => {
+      throw new Error(`The task did not finish; the reply's status is ${status}.`);
+    });
+}
+
+/** Text of the page in `handle` (or of an iframe in it), read by switching to it. */
+async function pageText(driver: WebDriver, handle: string, frame?: string): Promise<string> {
+  const back = await driver.getWindowHandle();
+  await driver.switchTo().window(handle);
+  try {
+    if (frame) await driver.switchTo().frame(await driver.findElement(By.css(frame)));
+    return (await driver.executeScript('return document.body.innerText')) as string;
+  } finally {
+    await driver.switchTo().window(back);
+  }
+}
+
+async function overlayCount(driver: WebDriver, handle: string): Promise<number> {
+  const back = await driver.getWindowHandle();
+  await driver.switchTo().window(handle);
+  try {
+    return (await driver.findElements(By.css('tabnaut-agent'))).length;
+  } finally {
+    await driver.switchTo().window(back);
+  }
+}
+
+test.describe('agent tasks', () => {
+  test.afterAll(() => {
+    writeTaskReport('firefox');
+  });
+
+  for (const task of AGENT_TASKS.filter((item) => !item.only || item.only === 'firefox')) {
+    test(`task: ${task.name}`, async ({ driver, llm, site }) => {
+      llm.vars.localhost = `http://localhost:${new URL(site.origin).port}`;
+      await useMockModel(driver, llm);
+      // The page gets its own window, so it stays the visible tab there.
+      const pageHandle = await openPanelFor(driver, site.url(task.start), true);
+      const before = llm.requests.length;
+      const started = Date.now();
+      let error: string | undefined;
+      try {
+        await sendTask(driver, task.prompt);
+        await finishTask(driver, task);
+        const { check } = task;
+        if (check.page) {
+          const pattern = check.page;
+          let text = '';
+          await driver
+            .wait(async () => {
+              text = await pageText(driver, pageHandle, check.frame);
+              return pattern.test(text);
+            }, 5000)
+            .catch(() => {
+              throw new Error(`The page doesn't match ${pattern}; it shows:\n${text}`);
+            });
+        }
+        if (check.reply) {
+          const replies = await driver.findElements(By.css('[data-testid="message"] .text'));
+          expect(await replies.at(-1)?.getText()).toMatch(check.reply);
+        }
+        if (check.sent) {
+          const sent = JSON.stringify(llm.requests.slice(before).map((request) => request.body));
+          expect(sent).toMatch(check.sent);
+        }
+        // The working frame is gone when the task ends.
+        await driver
+          .wait(async () => (await overlayCount(driver, pageHandle)) === 0, 3000)
+          .catch(() => {
+            throw new Error('The working frame is still on the page.');
+          });
+      } catch (caught) {
+        error = caught instanceof Error ? caught.message : String(caught);
+        const log = await Promise.all(
+          (await driver.findElements(By.css('[data-testid="activity"]'))).map((item) =>
+            item.getText(),
+          ),
+        ).catch(() => []);
+        throw new Error(`${error}\n\nStep log:\n${log.join('\n')}`, { cause: caught });
+      } finally {
+        recordTask('firefox', {
+          task,
+          passed: error === undefined,
+          steps: (
+            await driver
+              .findElements(By.css('[data-testid="activity"][data-kind="step"]'))
+              .catch(() => [])
+          ).length,
+          ms: Date.now() - started,
+          ...(error ? { error } : {}),
+        });
+      }
+    });
+  }
+});
+
+test('agent controls: stop ends a task at once and clears the page', async ({
+  driver,
+  llm,
+  site,
+}) => {
+  await useMockModel(driver, llm);
+  const pageHandle = await openPanelFor(driver, site.url('widgets.html'), true);
+  await sendTask(driver, CONTROL_TASKS.stop.prompt);
+  await waitForText(driver, '[data-testid="run-status"]', /Wait for "Confetti"/);
+  expect(await overlayCount(driver, pageHandle)).toBe(1);
+  await driver.findElement(By.css('button[aria-label="Stop task"]')).click();
+  await driver.wait(async () => (await lastReplyStatus(driver)) === 'stopped', 3000);
+  await driver.wait(async () => (await overlayCount(driver, pageHandle)) === 0, 3000);
+  expect(await driver.findElements(By.css('[data-testid="run-controls"]'))).toHaveLength(0);
 });

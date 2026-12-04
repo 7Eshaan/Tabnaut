@@ -445,7 +445,7 @@ function safeMatches(element: Element, selector: string): boolean {
 /** Autofill hints for payment data; values of these fields are never read. */
 const SENSITIVE_AUTOCOMPLETE = /\bcc-(number|csc|exp|exp-month|exp-year)\b/;
 
-function isSensitive(element: Element): boolean {
+export function isSensitive(element: Element): boolean {
   if (element.localName !== 'input') return false;
   const input = element as HTMLInputElement;
   return (

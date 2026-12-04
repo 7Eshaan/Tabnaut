@@ -85,6 +85,12 @@ export const settingsSchema = z.object({
       google: providerConfigSchema.parse({}),
       'openai-compatible': providerConfigSchema.parse({}),
     }),
+  agent: z
+    .object({
+      /** Chrome builds with the debugger permission only: real mouse and key events. */
+      trustedInput: z.boolean().default(false),
+    })
+    .default({ trustedInput: false }),
 });
 export type Settings = z.infer<typeof settingsSchema>;
 

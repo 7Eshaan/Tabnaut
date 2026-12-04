@@ -1,22 +1,31 @@
 <script lang="ts">
 import { onMount, tick } from 'svelte';
+import { BrowserHost } from '@/agent/browser-host';
+import {
+  type AgentCheckpoint,
+  clearCheckpoint,
+  loadCheckpoint,
+  saveCheckpoint,
+} from '@/agent/checkpoint';
+import { RunControl, type RunState } from '@/agent/control';
+import { describeStep } from '@/agent/describe';
+import { MAX_STEPS, runAgent, type StepEvent } from '@/agent/loop';
 import icon from '@/assets/icon.svg';
 import { loadChat, saveChat } from '@/chat/chat-store';
-import { pageTools } from '@/chat/page-tools';
-import { runTurn, type ToolEvent } from '@/chat/run-turn';
 import type { ChatActivity, ChatMessage } from '@/chat/types';
 import { createModel } from '@/llm/create-model';
 import { describeError } from '@/llm/errors';
+import { PageActor } from '@/page/act-page';
 import { currentTab, watchCurrentTab } from '@/page/current-tab';
-import { PageReadError, PageReader } from '@/page/read-page';
+import { PageReader } from '@/page/read-page';
 import {
   accessFor,
   hasAllSitesAccess,
-  hostOf,
   type PageAccess,
   requestSiteAccess,
   watchPermissions,
 } from '@/page/site-access';
+import { DebuggerInput, debuggerApi } from '@/page/trusted-input';
 import { isPingResponse, type PingRequest, type PingResponse } from '@/shared/messages';
 import {
   defaultSettings,
@@ -29,6 +38,7 @@ import {
 import { loadSettings, watchSettings } from '@/shared/settings-store';
 import Icon from '@/ui/Icon.svelte';
 import Inspector from './Inspector.svelte';
+import RunBar, { type AgentPrompt } from './RunBar.svelte';
 import SiteBar from './SiteBar.svelte';
 
 type Status =
@@ -36,20 +46,43 @@ type Status =
   | { state: 'connected'; info: PingResponse }
   | { state: 'error'; message: string };
 
+/** A prompt plus how to answer it. */
+type PendingPrompt =
+  | { kind: 'access'; host: string; url: string; resolve: (granted: boolean) => void }
+  | { kind: 'question'; question: string; resolve: (answer: string) => void; activity: string };
+
+const browserName = import.meta.env.BROWSER === 'firefox' ? 'firefox' : 'chrome';
+
 let status = $state<Status>({ state: 'checking' });
 let settings = $state<Settings>(defaultSettings());
 let messages = $state<ChatMessage[]>([]);
 let input = $state('');
-let controller = $state<AbortController | null>(null);
 let scroller = $state<HTMLElement>();
 let access = $state<PageAccess>({ state: 'no-tab' });
 let allSites = $state(false);
 let inspecting = $state(false);
+let control = $state<RunControl | null>(null);
+let runState = $state<RunState>('running');
+let runStatus = $state('');
+let pending = $state<PendingPrompt | null>(null);
+let interrupted = $state<AgentCheckpoint | null>(null);
+
 const reader = new PageReader();
+const debuggerAccess = debuggerApi();
+const trustedInput = debuggerAccess ? new DebuggerInput(debuggerAccess) : null;
+const actor = new PageActor(reader, () => (settings.agent.trustedInput ? trustedInput : null));
 
 const resolved: ResolveResult = $derived(resolveProvider(settings));
-const busy = $derived(controller !== null);
-const canSend = $derived(resolved.ok && !busy && input.trim() !== '');
+const busy = $derived(control !== null);
+const answering = $derived(pending?.kind === 'question');
+const canSend = $derived(input.trim() !== '' && (answering || (resolved.ok && !busy)));
+const prompt: AgentPrompt | null = $derived(
+  pending === null
+    ? null
+    : pending.kind === 'access'
+      ? { kind: 'access', host: pending.host, url: pending.url }
+      : { kind: 'question', question: pending.question },
+);
 const browserLabel = { chrome: 'Chrome', firefox: 'Firefox' } as const;
 
 onMount(() => {
@@ -58,6 +91,9 @@ onMount(() => {
   void loadChat().then((loaded) => {
     messages = loaded;
     void scrollToEnd();
+  });
+  void loadCheckpoint().then((checkpoint) => {
+    if (!control) interrupted = checkpoint;
   });
   void refreshAccess();
   const stopSettings = watchSettings((changed) => (settings = changed));
@@ -76,58 +112,13 @@ onMount(() => {
 async function refreshAccess() {
   const [tab, all] = await Promise.all([currentTab(), hasAllSitesAccess()]);
   allSites = all;
-  access = await accessFor(
-    tab,
-    import.meta.env.BROWSER === 'firefox' ? 'firefox' : 'chrome',
-    browser.permissions,
-  );
+  access = await accessFor(tab, browserName, browser.permissions);
 }
 
 function allowSite() {
   if (access.state !== 'needs-permission') return;
   // No await before this call: Firefox only prompts during the click.
   void requestSiteAccess(access.url).then(() => refreshAccess());
-}
-
-/** Reads the current tab for the chat's read_page tool. */
-async function readForTool(mode: 'elements' | 'text') {
-  const tab = await currentTab();
-  if (tab?.id === undefined) throw new PageReadError('unknown', 'There is no open tab.');
-  const state = await accessFor(
-    tab,
-    import.meta.env.BROWSER === 'firefox' ? 'firefox' : 'chrome',
-    browser.permissions,
-  );
-  access = state;
-  if (state.state === 'restricted') throw new PageReadError('restricted', state.reason);
-  if (state.state !== 'allowed') {
-    throw new PageReadError('no-access', 'Tabnaut doesn’t have access to this site.');
-  }
-  if (mode === 'text') {
-    const read = await reader.readText(tab.id);
-    return { url: state.url, text: read.text };
-  }
-  const read = await reader.snapshot(tab.id);
-  return { url: read.page.url, text: read.formatted.text };
-}
-
-function activityFor(event: ToolEvent, host: string): ChatActivity {
-  const label = event.type === 'call' ? `Reading ${host}…` : `Read ${host}`;
-  const activity: ChatActivity = { id: event.id, label, status: 'running' };
-  if (event.type === 'result') {
-    const output = typeof event.output === 'string' ? event.output : '';
-    if (output.startsWith('<page_content')) {
-      activity.status = 'done';
-      activity.detail = `~${Math.ceil(output.length / 3.5).toLocaleString()} tokens`;
-    } else {
-      activity.status = 'error';
-      activity.label = `Couldn’t read ${host}`;
-    }
-  } else if (event.type === 'error') {
-    activity.status = 'error';
-    activity.label = `Couldn’t read ${host}`;
-  }
-  return activity;
 }
 
 async function pingBackground() {
@@ -152,77 +143,259 @@ function openSettings() {
 }
 
 function newChat() {
-  controller?.abort();
+  control?.stop();
   messages = [];
+  interrupted = null;
   void saveChat([]);
+  void clearCheckpoint();
 }
 
-async function send() {
-  if (!resolved.ok || busy) return;
-  const text = input.trim();
-  if (!text) return;
-  const provider = resolved.provider;
+/** The first paragraph of a tool result: what happened, without the page. */
+function outcomeOf(output: string): string {
+  const first = output.split('\n\n')[0] ?? '';
+  if (first.startsWith('<page_content')) {
+    // Name the site that was read, so the log shows where the content came from.
+    const url = /^<page_content url="([^"]*)"/.exec(first)?.[1] ?? '';
+    let host = '';
+    try {
+      host = new URL(url).host;
+    } catch {
+      // No usable URL; show the size alone.
+    }
+    const size = `~${Math.ceil(output.length / 3.5).toLocaleString()} tokens`;
+    return host ? `${host} · ${size}` : size;
+  }
+  return first.length > 160 ? `${first.slice(0, 159)}…` : first;
+}
 
-  input = '';
-  const history = [
-    ...messages,
-    { id: crypto.randomUUID(), role: 'user', text, status: 'done' } satisfies ChatMessage,
-  ];
+function updateActivity(live: ChatMessage, event: StepEvent, host: BrowserHost) {
+  const list = live.activity ?? [];
+  const index = list.findIndex((item) => item.id === event.id);
+  const previous = index >= 0 ? list[index] : undefined;
+  let item: ChatActivity;
+  if (event.type === 'call') {
+    const label = describeStep(event.tool, event.input, (id) => host.lineFor(id));
+    item = { id: event.id, kind: 'step', label, status: 'running' };
+    if (event.tool !== 'done' && event.tool !== 'ask_user') {
+      const steps = list.filter((entry) => entry.kind === 'step').length + 1;
+      runStatus = `Step ${steps} · ${label}`;
+    }
+  } else if (event.type === 'result') {
+    item = {
+      id: event.id,
+      kind: previous?.kind ?? 'step',
+      label: previous?.label ?? event.tool,
+      status: event.ok ? 'done' : 'error',
+      detail: event.tool === 'done' ? undefined : outcomeOf(event.output),
+    };
+    if (event.tool === 'ask_user') item = { ...item, ...(previous ?? {}), status: 'done' };
+  } else {
+    item = {
+      id: event.id,
+      label: previous?.label ?? event.tool,
+      status: 'error',
+      detail: event.error instanceof Error ? event.error.message : String(event.error),
+    };
+  }
+  if (event.tool === 'done') return;
+  if (index >= 0) list[index] = item;
+  else list.push(item);
+  live.activity = list;
+  void scrollToEnd();
+}
+
+function addActivity(live: ChatMessage, item: ChatActivity) {
+  live.activity = [...(live.activity ?? []), item];
+  void scrollToEnd();
+}
+
+interface StartOptions {
+  history: ChatMessage[];
+  task: string;
+  tabId: number;
+  resume?: { messages: AgentCheckpoint['messages']; steps: number };
+}
+
+async function startRun({ history, task, tabId, resume }: StartOptions) {
+  if (!resolved.ok || control) return;
+  const provider = resolved.provider;
   const reply: ChatMessage = {
     id: crypto.randomUUID(),
     role: 'assistant',
     text: '',
     status: 'streaming',
     model: `${PROVIDERS[provider.id].label} · ${provider.model}`,
+    activity: [],
   };
-  messages = [...history, reply];
+  messages = [...messages, reply];
   // Update the reactive copy, not the plain object above.
   const live = messages[messages.length - 1] as ChatMessage;
   void saveChat($state.snapshot(messages));
   void scrollToEnd();
 
-  const turn = new AbortController();
-  controller = turn;
+  const run = new RunControl();
+  control = run;
+  runState = 'running';
+  runStatus = '';
+  interrupted = null;
+
+  const host = new BrowserHost({
+    tabId,
+    browserName,
+    reader,
+    actor,
+    control: run,
+    requestAccess: ({ host: siteHost, url }) => {
+      addActivity(live, {
+        id: crypto.randomUUID(),
+        kind: 'note',
+        label: `Waiting for access to ${siteHost}`,
+        status: 'running',
+      });
+      return new Promise<boolean>((resolve) => {
+        pending = {
+          kind: 'access',
+          host: siteHost,
+          url,
+          resolve: (granted) => {
+            const list = live.activity ?? [];
+            const last = list[list.length - 1];
+            if (last) {
+              last.status = granted ? 'done' : 'error';
+              last.label = granted ? `Allowed on ${siteHost}` : `Not allowed on ${siteHost}`;
+            }
+            resolve(granted);
+          },
+        };
+      });
+    },
+    askUser: (question) => {
+      const activity = crypto.randomUUID();
+      addActivity(live, { id: activity, kind: 'question', label: question, status: 'running' });
+      return new Promise<string>((resolve) => {
+        pending = { kind: 'question', question, resolve, activity };
+      });
+    },
+  });
+  const stopWatching = run.onChange((state) => {
+    runState = state;
+    if (state !== 'stopped') void host.setPaused(state !== 'running');
+  });
+
   try {
-    await runTurn({
+    const outcome = await runAgent({
       model: await createModel(provider),
       history,
-      signal: turn.signal,
-      tools: pageTools({
-        readElements: () => readForTool('elements'),
-        readText: () => readForTool('text'),
-      }),
-      onText: (delta) => {
-        live.text += delta;
-        void scrollToEnd();
-      },
-      onTool: (event) => {
-        const host = access.state === 'no-tab' ? 'the page' : hostOf(access.url);
-        const next = activityFor(event, host);
-        const list = live.activity ?? [];
-        const index = list.findIndex((item) => item.id === event.id);
-        if (index >= 0) list[index] = next;
-        else list.push(next);
-        live.activity = list;
-        void scrollToEnd();
+      host,
+      control: run,
+      ...(resume ? { resume } : {}),
+      events: {
+        onText: (delta) => {
+          live.text += delta;
+          void scrollToEnd();
+        },
+        onNarration: (text) => {
+          if (live.text.endsWith(text)) live.text = live.text.slice(0, -text.length).trimEnd();
+          addActivity(live, {
+            id: crypto.randomUUID(),
+            kind: 'note',
+            label: text.trim(),
+            status: 'done',
+          });
+        },
+        onStep: (event) => updateActivity(live, event, host),
+        onCheckpoint: (saved, steps) =>
+          saveCheckpoint({ tabId, task, messages: saved, steps, savedAt: Date.now() }),
       },
     });
+    live.text = outcome.text;
     live.status = 'done';
+    if (outcome.status === 'step-limit' || outcome.status === 'stuck')
+      live.outcome = outcome.status;
+    else if (outcome.success === false) live.outcome = 'failed';
   } catch (error) {
-    if (turn.signal.aborted) {
+    if (run.signal.aborted) {
       live.status = 'stopped';
     } else {
       live.status = 'error';
       live.error = describeError(error, provider);
     }
   } finally {
-    controller = null;
+    stopWatching();
+    control = null;
+    pending = null;
+    runStatus = '';
+    await clearCheckpoint();
+    await host.end();
+    await trustedInput?.release(tabId);
     void saveChat($state.snapshot(messages));
   }
 }
 
+async function send() {
+  const text = input.trim();
+  if (!text) return;
+  if (pending?.kind === 'question') {
+    const question = pending;
+    pending = null;
+    input = '';
+    const live = messages[messages.length - 1];
+    const item = live?.activity?.find((entry) => entry.id === question.activity);
+    if (item) {
+      item.status = 'done';
+      item.detail = `You: ${text}`;
+    }
+    question.resolve(text);
+    return;
+  }
+  if (!resolved.ok || busy) return;
+
+  input = '';
+  const tab = await currentTab();
+  const history = [
+    ...messages,
+    { id: crypto.randomUUID(), role: 'user', text, status: 'done' } satisfies ChatMessage,
+  ];
+  messages = history;
+  await startRun({ history, task: text, tabId: tab?.id ?? -1 });
+}
+
+function resumeInterrupted() {
+  const checkpoint = interrupted;
+  if (!checkpoint) return;
+  void startRun({
+    history: messages,
+    task: checkpoint.task,
+    tabId: checkpoint.tabId,
+    resume: { messages: checkpoint.messages, steps: checkpoint.steps },
+  });
+}
+
+function discardInterrupted() {
+  interrupted = null;
+  void clearCheckpoint();
+}
+
+function allowForTask() {
+  if (pending?.kind !== 'access') return;
+  const request = pending;
+  // No await before this call: Firefox only prompts during the click.
+  void requestSiteAccess(request.url).then((granted) => {
+    pending = null;
+    request.resolve(granted);
+    void refreshAccess();
+  });
+}
+
+function denyForTask() {
+  if (pending?.kind !== 'access') return;
+  const request = pending;
+  pending = null;
+  request.resolve(false);
+}
+
 function stop() {
-  controller?.abort();
+  control?.stop();
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -231,6 +404,12 @@ function onKeydown(event: KeyboardEvent) {
     void send();
   }
 }
+
+const OUTCOME_TAGS = {
+  failed: 'Not completed',
+  'step-limit': `Stopped at ${MAX_STEPS} steps`,
+  stuck: 'Stopped: going in circles',
+} as const;
 </script>
 
 <div class="panel">
@@ -281,12 +460,11 @@ function onKeydown(event: KeyboardEvent) {
         <img class="hero" src={icon} alt="" width="64" height="64">
         <h1>Hello Tabnaut</h1>
         <p>
-          Give Tabnaut a goal and it will work through your tabs for you, showing every step and
-          asking before anything sensitive.
+          Give Tabnaut a task on the page you're on, like filling in a form or finding something,
+          and watch it work step by step. You can pause, take over or stop it at any time.
         </p>
         <p class="small">
-          For now Tabnaut can read the page you're on and answer questions about it. Acting on pages
-          arrives in the next phase.
+          It only works on sites you allow, and asks before anything hard to undo.
         </p>
         {#if !resolved.ok}
           <div class="callout" data-testid="setup-callout">
@@ -314,18 +492,26 @@ function onKeydown(event: KeyboardEvent) {
             {#if message.activity?.length}
               <ul class="activity">
                 {#each message.activity as item (item.id)}
-                  <li data-status={item.status} data-testid="activity">
+                  <li
+                    data-status={item.status}
+                    data-kind={item.kind ?? 'step'}
+                    data-testid="activity"
+                  >
                     <Icon
-                      name={item.status === 'error'
-                        ? 'cross'
-                        : item.status === 'done'
-                          ? 'check'
-                          : 'scan'}
+                      name={item.kind === 'question'
+                        ? 'question'
+                        : item.status === 'error'
+                          ? 'cross'
+                          : item.status === 'done'
+                            ? 'check'
+                            : 'click'}
                       size={13}
                     />
-                    {item.label}{#if item.detail}
-                      <span class="muted"> · {item.detail}</span>
-                    {/if}
+                    <span class="label">
+                      {item.label}{#if item.detail}
+                        <span class="muted"> · {item.detail}</span>
+                      {/if}
+                    </span>
                   </li>
                 {/each}
               </ul>
@@ -334,6 +520,9 @@ function onKeydown(event: KeyboardEvent) {
               <div class="text">{message.text}</div>
             {:else if message.status === 'streaming'}
               <div class="text muted">Thinking…</div>
+            {/if}
+            {#if message.outcome}
+              <span class="tag" data-testid="outcome">{OUTCOME_TAGS[message.outcome]}</span>
             {/if}
             {#if message.status === 'stopped'}
               <span class="tag">Stopped</span>
@@ -347,19 +536,49 @@ function onKeydown(event: KeyboardEvent) {
   </main>
 
   <footer class="composer">
+    {#if control}
+      <RunBar
+        state={runState}
+        status={runStatus}
+        {prompt}
+        onpause={() => control?.pause()}
+        onresume={() => control?.resume()}
+        ontakeover={() => control?.takeOver()}
+        onstop={stop}
+        onallow={allowForTask}
+        ondeny={denyForTask}
+      />
+    {:else if interrupted}
+      <div class="interrupted" data-testid="interrupted">
+        <p>
+          A task was interrupted after {interrupted.steps} step{interrupted.steps === 1 ? '' : 's'}:
+          <em>{interrupted.task}</em>
+        </p>
+        <div class="actions">
+          <button type="button" class="primary" onclick={resumeInterrupted} disabled={!resolved.ok}>
+            Resume
+          </button>
+          <button type="button" onclick={discardInterrupted}>Discard</button>
+        </div>
+      </div>
+    {/if}
     <SiteBar {access} onallow={allowSite} />
     <div class="box">
       <textarea
         rows="2"
         bind:value={input}
         onkeydown={onKeydown}
-        placeholder={resolved.ok
-          ? 'Ask about this page, or anything'
-          : 'Set up a model in Settings first'}
+        placeholder={answering
+          ? 'Answer Tabnaut'
+          : !resolved.ok
+            ? 'Set up a model in Settings first'
+            : busy
+              ? 'Tabnaut is working…'
+              : 'Ask about this page, or give Tabnaut a task'}
         aria-label="Message to Tabnaut"
-        disabled={!resolved.ok}
+        disabled={!resolved.ok || (busy && !answering)}
       ></textarea>
-      {#if busy}
+      {#if busy && !answering}
         <button class="send" type="button" onclick={stop} aria-label="Stop" title="Stop">
           <Icon name="stop" />
         </button>
@@ -531,8 +750,26 @@ h1 {
 
 .activity li {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 5px;
+  padding: 1px 0;
+}
+
+.activity li :global(svg) {
+  flex: none;
+  margin-top: 2px;
+}
+
+.activity li[data-kind="note"] {
+  font-style: italic;
+}
+
+.activity li[data-kind="question"] {
+  color: var(--text);
+}
+
+.activity .label {
+  overflow-wrap: anywhere;
 }
 
 .activity li[data-status="done"] :global(svg) {
@@ -563,6 +800,28 @@ h1 {
 .composer {
   padding: 10px 12px 12px;
   border-top: 1px solid var(--border);
+}
+
+.interrupted {
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  font-size: 13px;
+}
+
+.interrupted p {
+  margin: 0 0 8px;
+}
+
+.interrupted .actions {
+  display: flex;
+  gap: 8px;
+}
+
+.interrupted button {
+  font-size: 12.5px;
+  padding: 4px 12px;
 }
 
 .box {

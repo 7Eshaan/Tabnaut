@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { ALL_SCRIPTS, resolveId, type ScriptStep } from './agent-tasks';
 
 /**
  * A tiny OpenAI-compatible server for e2e tests, so the real provider code
@@ -10,13 +11,15 @@ interface ChatRequest {
   model: string;
   stream?: boolean;
   tools?: Array<{ function?: { name?: string } }>;
-  messages: Array<{ role: string; content: unknown }>;
+  messages: Array<{ role: string; content: unknown; tool_calls?: unknown[] }>;
 }
 
 export interface MockLlmServer {
   baseURL: string;
   origin: string;
   requests: Array<{ method: string; path: string; body?: ChatRequest }>;
+  /** Values for `{{name}}` in agent scripts, such as another origin. */
+  vars: Record<string, string>;
   close(): Promise<void>;
 }
 
@@ -36,12 +39,73 @@ function contentText(content: unknown): string {
   return JSON.stringify(content ?? '');
 }
 
+interface Reply {
+  text?: string;
+  toolCall?: ToolCall;
+  delayMs?: number;
+}
+
+/** Fills `$id` references and `{{vars}}` in script arguments. */
+function fill(value: unknown, page: string, vars: Record<string, string>): unknown {
+  if (typeof value === 'string')
+    return value.replace(/\{\{(\w+)\}\}/g, (_, name) => vars[name] ?? '');
+  if (value && typeof value === 'object' && '$id' in value) {
+    const id = resolveId(page, value as { $id: string; then?: string });
+    // An unknown element: send an ID that can't exist, so the failure shows.
+    return id ?? 999_999;
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, inner]) => [key, fill(inner, page, vars)]),
+    );
+  }
+  return value;
+}
+
 /**
- * Scripted behaviour: call `get_launch_code` when offered (the connection
- * test), call `read_page` when asked about "this page", and answer from
- * tool results.
+ * Agent tasks: finds the task by its prompt (the latest user message that is
+ * one), counts the tool steps taken since, and plays the next script step.
  */
-function reply(body: ChatRequest): { text?: string; toolCall?: ToolCall } {
+function scriptedStep(body: ChatRequest, vars: Record<string, string>): Reply | null {
+  const prompts = new Map(ALL_SCRIPTS.map((task) => [task.prompt, task.script]));
+  let start = -1;
+  let script: ScriptStep[] | undefined;
+  body.messages.forEach((message, index) => {
+    if (
+      message.role === 'user' &&
+      typeof message.content === 'string' &&
+      prompts.has(message.content)
+    ) {
+      start = index;
+      script = prompts.get(message.content);
+    }
+  });
+  if (!script) return null;
+  const after = body.messages.slice(start + 1);
+  const taken = after.filter(
+    (message) => message.role === 'assistant' && message.tool_calls?.length,
+  ).length;
+  const step = script[taken];
+  if (!step) return { text: 'All done.' };
+  const page = [...after]
+    .reverse()
+    .map((message) => contentText(message.content))
+    .find((text) => text.includes('page_content'));
+  const args = fill(step.args, page ?? '', vars);
+  return {
+    toolCall: call(step.tool, args, taken),
+    ...(step.delayMs ? { delayMs: step.delayMs } : {}),
+  };
+}
+
+/**
+ * Scripted behaviour: play agent task scripts, call `get_launch_code` when
+ * offered (the connection test), call `read_page` when asked about "this
+ * page", and answer from tool results.
+ */
+function reply(body: ChatRequest, vars: Record<string, string> = {}): Reply {
+  const scripted = scriptedStep(body, vars);
+  if (scripted) return scripted;
   const tools = new Set(body.tools?.map((tool) => tool.function?.name));
   const toolResult = body.messages.findLast((m) => m.role === 'tool');
   const said = lastUserText(body);
@@ -70,8 +134,8 @@ interface ToolCall {
   function: { name: string; arguments: string };
 }
 
-const call = (name: string, input: unknown): ToolCall => ({
-  id: `call_${name}`,
+const call = (name: string, input: unknown, step = 0): ToolCall => ({
+  id: `call_${name}_${step}`,
   type: 'function',
   function: { name, arguments: JSON.stringify(input) },
 });
@@ -82,8 +146,13 @@ function send(res: ServerResponse, status: number, body?: unknown) {
   res.end(body === undefined ? undefined : JSON.stringify(body));
 }
 
-function chatCompletion(res: ServerResponse, body: ChatRequest) {
-  const { text, toolCall } = reply(body);
+async function chatCompletion(
+  res: ServerResponse,
+  body: ChatRequest,
+  vars: Record<string, string>,
+) {
+  const { text, toolCall, delayMs } = reply(body, vars);
+  if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
   const base = { id: 'chatcmpl-mock', created: 0, model: body.model };
 
   if (!body.stream) {
@@ -130,6 +199,7 @@ async function readBody(req: IncomingMessage): Promise<string> {
 
 export async function startMockLlmServer(): Promise<MockLlmServer> {
   const requests: MockLlmServer['requests'] = [];
+  const vars: Record<string, string> = {};
 
   const server = createServer(async (req, res) => {
     // Allow requests from extension pages (what OLLAMA_ORIGINS does for Ollama).
@@ -146,7 +216,7 @@ export async function startMockLlmServer(): Promise<MockLlmServer> {
     if (req.method === 'POST' && path === '/v1/chat/completions') {
       const body = JSON.parse(await readBody(req)) as ChatRequest;
       requests.push({ method: 'POST', path, body });
-      return chatCompletion(res, body);
+      return chatCompletion(res, body, vars);
     }
     send(res, 404, { error: { message: `No route for ${req.method} ${path}` } });
   });
@@ -158,6 +228,7 @@ export async function startMockLlmServer(): Promise<MockLlmServer> {
     origin,
     baseURL: `${origin}/v1`,
     requests,
+    vars,
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
 }

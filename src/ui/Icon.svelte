@@ -14,7 +14,12 @@ type Name =
   | 'lock'
   | 'refresh'
   | 'camera'
-  | 'tag';
+  | 'tag'
+  | 'pause'
+  | 'play'
+  | 'hand'
+  | 'click'
+  | 'question';
 let { name, size = 18 }: { name: Name; size?: number } = $props();
 </script>
 
@@ -78,5 +83,27 @@ let { name, size = 18 }: { name: Name; size?: number } = $props();
   {:else if name === 'tag'}
     <path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z" />
     <circle cx="7.5" cy="7.5" r="1.5" />
+  {:else if name === 'pause'}
+    <rect x="6" y="4" width="4" height="16" rx="1" />
+    <rect x="14" y="4" width="4" height="16" rx="1" />
+  {:else if name === 'play'}
+    <path d="M6 4l14 8-14 8z" />
+  {:else if name === 'hand'}
+    <path d="M18 11V6a2 2 0 0 0-4 0v5" />
+    <path d="M14 10V4a2 2 0 0 0-4 0v6" />
+    <path d="M10 10.5V6a2 2 0 0 0-4 0v8" />
+    <path
+      d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.4l-3.6-3.6a2 2 0 0 1 2.8-2.8L6 14"
+    />
+  {:else if name === 'click'}
+    <path d="M9 9l5 12 1.8-5.2L21 14z" />
+    <path d="M7.2 2.2 8 5.1" />
+    <path d="M5.1 8 2.2 7.2" />
+    <path d="M14 4.1 12 6.2" />
+    <path d="M6.2 12 4.1 14" />
+  {:else if name === 'question'}
+    <circle cx="12" cy="12" r="10" />
+    <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
+    <path d="M12 17h.01" />
   {/if}
 </svg>

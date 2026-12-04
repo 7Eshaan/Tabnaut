@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { runTurn } from '@/chat/run-turn';
+import { RunControl } from '@/agent/control';
+import { runAgent } from '@/agent/loop';
+import type { AgentHost } from '@/agent/tools';
 import { checkText, checkTools } from '@/llm/connection-test';
 import { createModel } from '@/llm/create-model';
 import { listModels } from '@/llm/list-models';
@@ -24,13 +26,29 @@ describe.skipIf(!model)('live Ollama', { timeout: 120_000 }, () => {
     expect((await checkTools(llm)).ok).toBe(true);
 
     let streamed = '';
-    const text = await runTurn({
+    const noPage = async () => {
+      throw new Error('No page is open in this test.');
+    };
+    const host: AgentHost = {
+      readPage: noPage,
+      extract: noPage,
+      act: noPage,
+      navigate: noPage,
+      back: noPage,
+      waitFor: noPage,
+      askUser: noPage,
+    };
+    const { text } = await runAgent({
       model: llm,
       history: [
         { id: '1', role: 'user', text: 'Say hello in five words or fewer.', status: 'done' },
       ],
-      onText: (delta) => {
-        streamed += delta;
+      host,
+      control: new RunControl(),
+      events: {
+        onText: (delta) => {
+          streamed += delta;
+        },
       },
     });
     expect(text.length).toBeGreaterThan(0);

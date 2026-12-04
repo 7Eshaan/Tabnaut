@@ -22,6 +22,12 @@ class SecureLogin extends HTMLElement {
     label.append(input);
     const button = document.createElement('button');
     button.textContent = 'Sign in';
+    button.addEventListener('click', () => {
+      const status = document.createElement('p');
+      status.setAttribute('role', 'status');
+      status.textContent = `Signed in as ${input.value || 'nobody'}`;
+      this.after(status);
+    });
     root.append(label, button);
   }
 }

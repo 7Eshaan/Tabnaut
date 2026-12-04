@@ -8,6 +8,7 @@
     <main>
       <h1>Checkout</h1>
       <iframe
+        id="address"
         title="Address form"
         src="frame-child.html?kind=address"
         width="420"
@@ -18,8 +19,13 @@
     </main>
     <script>
     // The payment frame comes from another origin, given as ?cross=<origin>.
-    const cross = new URLSearchParams(location.search).get('cross');
+    const params = new URLSearchParams(location.search);
+    const cross = params.get('cross');
     if (cross) document.getElementById('payment').src = `${cross}/frame-child.html?kind=payment`;
+    // ?address=cross moves the address form to the other origin too.
+    if (cross && params.get('address') === 'cross') {
+      document.getElementById('address').src = `${cross}/frame-child.html?kind=address`;
+    }
     </script>
   </body>
 </html>

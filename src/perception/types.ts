@@ -115,14 +115,55 @@ export interface ReadableText {
   isArticle: boolean;
 }
 
+/** An action on one element (or the focused one), addressed by its local ID. */
+export type PageAction =
+  | { type: 'click'; id: number }
+  | { type: 'type'; id: number; text: string; clear?: boolean }
+  | { type: 'select'; id: number; option: string }
+  | { type: 'scroll'; id?: number; direction?: 'up' | 'down' | 'top' | 'bottom' }
+  | { type: 'press_key'; id?: number; key: string };
+
+/** What an action did, in words the model can use. */
+export interface ActionResult {
+  ok: boolean;
+  /** One or two short sentences: what happened, or why it couldn't. */
+  message: string;
+  /** Whether anything observable changed on the page. */
+  changed: boolean;
+}
+
+/** Where to click an element, in the coordinates of the frame that owns the registry. */
+export interface TargetPoint {
+  x: number;
+  y: number;
+  /** Set when another element covers the target at that point. */
+  covered?: string;
+}
+
 /** The API the perception script installs in its isolated world. */
 export interface PerceptionApi {
   version: number;
+  /** Random per document; IDs from another document are refused. */
+  documentKey: string;
   snapshot(options?: SnapshotOptions): FrameSnapshot | null;
   readable(): ReadableText;
   /** Draws numbered boxes over elements. Labels are `[localId, shownLabel]` pairs. */
   showLabels(labels: Array<[number, number]>): number;
   hideLabels(): void;
+  /** Performs an action, waits for the page to settle and reports what changed. */
+  act(action: PageAction): Promise<ActionResult>;
+  /** Scrolls the element into view and returns where to click it, or null if it's gone. */
+  point(id: number): TargetPoint | null;
+  /** Scrolls to and focuses the element, so real key presses reach it. */
+  focus(id: number): boolean;
+  /** Starts watching for changes before input from outside the page (trusted input). */
+  observe(id?: number): void;
+  /** Waits for the page to settle after `observe`, then reports what changed. */
+  settle(): Promise<ActionResult>;
+  /** Briefly outlines an element with a label such as "click". */
+  highlight(id: number, label: string): void;
+  /** Shows or hides the "Tabnaut is working" frame around the page. */
+  working(state: 'working' | 'paused' | 'off'): void;
 }
 
 declare global {

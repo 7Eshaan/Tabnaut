@@ -67,6 +67,10 @@ jobs:
         with:
           firefox-version: latest
       - run: pnpm test:e2e
+      # The agent fixture tasks' success rate in each browser.
+      - name: Task report
+        if: always()
+        run: cat test-results/agent-tasks-*.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

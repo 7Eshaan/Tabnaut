@@ -3,6 +3,8 @@
  * panel injects the script on demand, then calls these functions through
  * `scripting.executeScript`. Pages can't see or call any of it.
  */
+import { ChangeWatch, performAction, pointFor } from './act';
+import { AgentOverlay } from './agent-overlay';
 import { collect } from './collect';
 import { LabelOverlay } from './overlay';
 import { readable } from './readable';
@@ -10,7 +12,7 @@ import { ElementRegistry } from './registry';
 import type { PerceptionApi } from './types';
 
 /** Bump when the API changes, so a reloaded extension replaces an old copy. */
-export const API_VERSION = 1;
+export const API_VERSION = 2;
 
 function randomKey(): string {
   // crypto.randomUUID needs a secure context; plain-http pages don't have one.
@@ -39,11 +41,14 @@ function frameIdLookup(): ((frame: Element) => number | undefined) | undefined {
 export function createPerceptionApi(doc: Document = document): PerceptionApi {
   const registry = new ElementRegistry();
   const overlay = new LabelOverlay(doc, registry);
+  const agentOverlay = new AgentOverlay(doc);
   const documentKey = randomKey();
   const getFrameId = frameIdLookup();
+  let watch: ChangeWatch | null = null;
 
   return {
     version: API_VERSION,
+    documentKey,
     snapshot(options = {}) {
       // A same-origin child frame is read by its parent, so it reports nothing itself.
       const win = doc.defaultView;
@@ -57,11 +62,43 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
       registry.prune();
       const ignore = new Set<Element>();
       if (overlay.host) ignore.add(overlay.host);
+      if (agentOverlay.host) ignore.add(agentOverlay.host);
       return collect(doc, { ...options, registry, documentKey, ignore, getFrameId });
     },
     readable: () => readable(doc),
     showLabels: (labels) => overlay.show(labels),
     hideLabels: () => overlay.hide(),
+    act: (action) => performAction({ doc, registry }, action),
+    point: (id) => pointFor({ doc, registry }, id),
+    focus(id) {
+      const element = registry.resolve(id) as HTMLElement | undefined;
+      if (!element) return false;
+      element.scrollIntoView({ block: 'center', behavior: 'instant' });
+      element.focus?.({ preventScroll: true });
+      return true;
+    },
+    observe(id) {
+      watch?.finish();
+      watch = new ChangeWatch(doc, id === undefined ? null : (registry.resolve(id) ?? null));
+    },
+    async settle() {
+      const current = watch;
+      watch = null;
+      if (!current) return { ok: true, message: '', changed: false };
+      await current.settle();
+      const { changed, effects } = current.finish();
+      const message = effects.length
+        ? effects.join(' ')
+        : changed
+          ? ''
+          : 'Nothing visible changed.';
+      return { ok: true, message, changed };
+    },
+    highlight(id, label) {
+      const element = registry.resolve(id);
+      if (element) agentOverlay.highlight(element, label);
+    },
+    working: (state) => agentOverlay.setWorking(state),
   };
 }
 
@@ -69,6 +106,7 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
 export function installPerceptionApi(): boolean {
   if (globalThis.__tabnaut?.version === API_VERSION) return true;
   globalThis.__tabnaut?.hideLabels();
+  globalThis.__tabnaut?.working?.('off');
   globalThis.__tabnaut = createPerceptionApi();
   return false;
 }
