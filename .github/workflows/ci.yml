@@ -46,6 +46,9 @@ jobs:
         with:
           name: tabnaut-extensions
           path: .output/*.zip
+          # .output starts with a dot, so upload-artifact treats everything in
+          # it as hidden and skips it unless asked.
+          include-hidden-files: true
           if-no-files-found: error
 
   e2e:
