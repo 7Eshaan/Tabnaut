@@ -1,0 +1,37 @@
+diff --git a/Readability.js b/Readability.js
+index ad32a65c6b094139204ee8af9ae0d2c3a2d72da9..504bdd046dddc174610c66d82ea71e02642f30fb 100644
+--- a/Readability.js
++++ b/Readability.js
+@@ -1040,7 +1040,9 @@ Readability.prototype = {
+       return null;
+     }
+ 
+-    var pageCacheHtml = page.innerHTML;
++    // Patched for Tabnaut: cache a DOM copy instead of an HTML string, so no
++    // innerHTML assignment is needed to restore it.
++    var pageCache = page.cloneNode(true);
+ 
+     while (true) {
+       this.log("Starting grabArticle loop");
+@@ -1545,8 +1547,7 @@ Readability.prototype = {
+       var textLength = this._getInnerText(articleContent, true).length;
+       if (textLength < this._charThreshold) {
+         parseSuccessful = false;
+-        // eslint-disable-next-line no-unsanitized/property
+-        page.innerHTML = pageCacheHtml;
++        page.replaceChildren(...pageCache.cloneNode(true).childNodes);
+ 
+         this._attempts.push({
+           articleContent,
+@@ -1924,8 +1925,9 @@ Readability.prototype = {
+       // document contents, so doing this should be safe.
+       // (Also we heavily discourage people from allowing script to
+       // run at all in this document...)
+-      // eslint-disable-next-line no-unsanitized/property
+-      tmp.innerHTML = noscript.innerHTML;
++      // Patched for Tabnaut: parse with DOMParser (inert) instead of innerHTML.
++      var parsed = new DOMParser().parseFromString(noscript.innerHTML, "text/html");
++      tmp.append(...Array.from(parsed.body.childNodes, (node) => doc.importNode(node, true)));
+ 
+       // If noscript has previous sibling and it only contains image,
+       // replace it with noscript content. However we also keep old

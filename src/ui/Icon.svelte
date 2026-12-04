@@ -1,6 +1,20 @@
 <script lang="ts">
 /** A small inline icon set, drawn as SVG markup (no innerHTML). */
-type Name = 'settings' | 'new-chat' | 'send' | 'stop' | 'eye' | 'eye-off' | 'check' | 'cross';
+type Name =
+  | 'settings'
+  | 'new-chat'
+  | 'send'
+  | 'stop'
+  | 'eye'
+  | 'eye-off'
+  | 'check'
+  | 'cross'
+  | 'scan'
+  | 'globe'
+  | 'lock'
+  | 'refresh'
+  | 'camera'
+  | 'tag';
 let { name, size = 18 }: { name: Name; size?: number } = $props();
 </script>
 
@@ -40,5 +54,29 @@ let { name, size = 18 }: { name: Name; size?: number } = $props();
   {:else if name === 'cross'}
     <path d="M18 6 6 18" />
     <path d="M6 6l12 12" />
+  {:else if name === 'scan'}
+    <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+    <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+    <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+    <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+    <path d="M7 12h10" />
+  {:else if name === 'globe'}
+    <circle cx="12" cy="12" r="10" />
+    <path d="M2 12h20" />
+    <path
+      d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"
+    />
+  {:else if name === 'lock'}
+    <rect x="4" y="11" width="16" height="10" rx="2" />
+    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+  {:else if name === 'refresh'}
+    <path d="M21 12a9 9 0 1 1-2.6-6.4" />
+    <path d="M21 3v6h-6" />
+  {:else if name === 'camera'}
+    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+    <circle cx="12" cy="13" r="4" />
+  {:else if name === 'tag'}
+    <path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z" />
+    <circle cx="7.5" cy="7.5" r="1.5" />
   {/if}
 </svg>

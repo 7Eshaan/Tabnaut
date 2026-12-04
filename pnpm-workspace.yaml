@@ -1,0 +1,2 @@
+patchedDependencies:
+  "@mozilla/readability@0.6.0": patches/@mozilla__readability@0.6.0.patch

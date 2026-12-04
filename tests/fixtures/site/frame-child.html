@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Embedded form</title>
+  </head>
+  <body>
+    <form id="form"></form>
+    <script>
+    const kind = new URLSearchParams(location.search).get('kind');
+    const fields = kind === 'payment' ? ['Card number', 'Expiry'] : ['Street', 'City'];
+    const form = document.getElementById('form');
+    for (const name of fields) {
+      const label = document.createElement('label');
+      label.textContent = name;
+      const input = document.createElement('input');
+      if (name === 'Card number') input.autocomplete = 'cc-number';
+      label.append(input);
+      form.append(label);
+    }
+    const button = document.createElement('button');
+    button.textContent = kind === 'payment' ? 'Pay now' : 'Save address';
+    form.append(button);
+    </script>
+  </body>
+</html>

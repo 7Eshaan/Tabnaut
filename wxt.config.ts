@@ -16,17 +16,33 @@ export default defineConfig({
     },
   },
   zip: {
-    // Keep local assistant and editor files out of the sources zip that
-    // Mozilla reviews (WXT does not read .git/info/exclude).
-    excludeSources: ['.claude/**', '**/CLAUDE*.md', '.mcp.json', '.vscode/**', 'test-results/**'],
+    // Keep local-only files (git-excluded docs, assistant and editor files)
+    // out of the sources zip that Mozilla reviews. WXT does not read
+    // .git/info/exclude.
+    excludeSources: [
+      'docs/**',
+      '.claude/**',
+      '**/CLAUDE*.md',
+      '.mcp.json',
+      '.vscode/**',
+      'test-results/**',
+      'playwright-report/**',
+    ],
   },
   // WXT defaults Firefox to MV2; Tabnaut targets MV3 everywhere.
   manifestVersion: 3,
-  manifest: ({ browser }) => ({
+  manifest: ({ browser, mode }) => ({
     name: 'Tabnaut',
     description:
       'An open-source browser agent that carries out tasks on live web pages, with you in control.',
-    permissions: ['storage'],
+    // `tabs` shows the current tab's address (to offer "Allow on this site");
+    // `scripting` injects the page reader on demand. Page access itself is
+    // granted per site at runtime, never at install.
+    permissions: ['storage', 'scripting', 'tabs'],
+    optional_host_permissions: ['<all_urls>'],
+    // E2E builds (`--mode e2e`, in .output/*-e2e) can read the local test
+    // servers without a permission prompt, which automation can't click.
+    ...(mode === 'e2e' ? { host_permissions: ['http://127.0.0.1/*'] } : {}),
     action: {
       default_title: 'Open Tabnaut',
     },

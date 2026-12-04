@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Your orders</title>
+  </head>
+  <body>
+    <nav aria-label="Account">
+      <a href="/">Home</a> <a href="table.html">Orders</a> <a href="#settings">Settings</a>
+    </nav>
+    <main>
+      <h1>Your orders</h1>
+      <table>
+        <caption>
+          Orders
+        </caption>
+        <thead>
+          <tr>
+            <th>Order</th>
+            <th>Date</th>
+            <th>Total</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </main>
+    <script type="module" src="./table.ts"></script>
+  </body>
+</html>

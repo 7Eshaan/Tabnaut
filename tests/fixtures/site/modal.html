@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Account settings</title>
+    <style>
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgb(0 0 0 / 40%);
+      display: grid;
+      place-items: center;
+    }
+    .panel {
+      background: white;
+      padding: 24px;
+    }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Account settings</h1>
+      <button type="button">Delete account</button>
+      <a href="#privacy">Privacy settings</a>
+    </main>
+    <dialog id="native" aria-labelledby="native-title">
+      <h2 id="native-title">Confirm deletion</h2>
+      <p>This permanently deletes your account.</p>
+      <button type="button">Cancel</button>
+      <button type="button">Delete forever</button>
+    </dialog>
+    <script type="module" src="./modal.ts"></script>
+  </body>
+</html>

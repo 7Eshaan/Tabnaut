@@ -3,6 +3,7 @@ import { test as base, expect } from '@playwright/test';
 import { Browser, Builder, By, Key, until, type WebDriver } from 'selenium-webdriver';
 import firefox from 'selenium-webdriver/firefox.js';
 import { GECKO_ID } from '../../src/shared/ids';
+import { type FixtureSite, startFixtureSite } from '../fixtures/site-server';
 import { MOCK_MODELS, type MockLlmServer, startMockLlmServer } from './mock-llm-server';
 import { builtExtension } from './paths';
 
@@ -13,7 +14,16 @@ import { builtExtension } from './paths';
 const EXTENSION_UUID = randomUUID();
 const extensionUrl = (path: string) => `moz-extension://${EXTENSION_UUID}/${path}`;
 
-const test = base.extend<{ driver: WebDriver }, { llm: MockLlmServer }>({
+const test = base.extend<{ driver: WebDriver }, { llm: MockLlmServer; site: FixtureSite }>({
+  site: [
+    // biome-ignore lint/correctness/noEmptyPattern: Playwright fixtures must destructure their first argument.
+    async ({}, use) => {
+      const site = await startFixtureSite();
+      await use(site);
+      await site.close();
+    },
+    { scope: 'worker' },
+  ],
   llm: [
     // biome-ignore lint/correctness/noEmptyPattern: Playwright fixtures must destructure their first argument.
     async ({}, use) => {
@@ -31,6 +41,9 @@ const test = base.extend<{ driver: WebDriver }, { llm: MockLlmServer }>({
       'extensions.webextensions.uuids',
       JSON.stringify({ [GECKO_ID]: EXTENSION_UUID }),
     );
+    // Grant optional permission requests without a prompt, so the real
+    // "Allow on this site" flow can run under automation.
+    options.setPreference('extensions.webextOptionalPermissionPrompts', false);
     options.enableBidi();
     // Current Firefox refuses WebDriver navigation to moz-extension:// pages
     // unless geckodriver itself is started with --allow-system-access (it
@@ -44,7 +57,7 @@ const test = base.extend<{ driver: WebDriver }, { llm: MockLlmServer }>({
     try {
       // Installed over WebDriver BiDi (webExtension.install) as a temporary,
       // unsigned add-on.
-      await (driver as firefox.Driver).installWebExtension(builtExtension('firefox-mv3'), {
+      await (driver as firefox.Driver).installWebExtension(builtExtension('firefox-mv3-e2e'), {
         permanent: false,
       });
       await use(driver);
@@ -77,7 +90,9 @@ test('the manifest uses sidebar_action and an event page', async ({ driver }) =>
   expect(manifest.background).toEqual({ scripts: ['background.js'] });
   expect(manifest.side_panel).toBeUndefined();
   expect(manifest.options_ui).toMatchObject({ page: 'options.html', open_in_tab: true });
-  expect(manifest.host_permissions).toBeUndefined();
+  expect(manifest.optional_host_permissions).toEqual(['<all_urls>']);
+  // Only the e2e build may read the local test servers without a prompt.
+  expect(manifest.host_permissions).toEqual(['http://127.0.0.1/*']);
 });
 
 /** Waits until the element's text matches, then returns it. */
@@ -147,4 +162,108 @@ test('set up a local provider, test it, and chat', async ({ driver, llm }) => {
     'POST /v1/chat/completions',
     'POST /v1/chat/completions',
   ]);
+});
+
+/**
+ * Opens `url` in a new tab (or window) and points the current tab at a panel
+ * pinned to it. Returns the handle of the page's window.
+ */
+async function openPanelFor(driver: WebDriver, url: string, inNewWindow = false): Promise<string> {
+  const panelHandle = await driver.getWindowHandle();
+  await driver.switchTo().newWindow(inNewWindow ? 'window' : 'tab');
+  await driver.get(url);
+  const actualUrl = await driver.getCurrentUrl();
+  const pageHandle = await driver.getWindowHandle();
+  await driver.switchTo().window(panelHandle);
+  await driver.get(extensionUrl('sidepanel.html'));
+  const tabId = (await driver.executeAsyncScript(
+    'const [target, done] = arguments; browser.tabs.query({}).then((tabs) => done(tabs.find((t) => t.url === target)?.id ?? null));',
+    actualUrl,
+  )) as number | null;
+  if (tabId === null) throw new Error(`No tab for ${url}`);
+  await driver.get(extensionUrl(`sidepanel.html?tab=${tabId}`));
+  return pageHandle;
+}
+
+async function waitForAttribute(driver: WebDriver, css: string, name: string, value: string) {
+  let last: string | null = null;
+  await driver
+    .wait(async () => {
+      const elements = await driver.findElements(By.css(css));
+      last = elements[0] ? await elements[0].getAttribute(name) : null;
+      return last === value;
+    }, 15_000)
+    .catch(() => {
+      throw new Error(`Timed out waiting for ${css}[${name}=${value}]; last: ${last}`);
+    });
+}
+
+test('the sidebar reads closed shadow roots and places cross-origin frames', async ({
+  driver,
+  site,
+}) => {
+  const pageHandle = await openPanelFor(driver, site.url('shadow.html'));
+  await waitForAttribute(driver, '[data-testid="site-bar"]', 'data-state', 'allowed');
+  await driver.findElement(By.css('button[aria-label="Inspect page"]')).click();
+  // Firefox exposes closed shadow roots to content scripts (openOrClosedShadowRoot).
+  await waitForText(driver, '[data-testid="inspector-output"]', /button "Sign in"/);
+
+  const panelHandle = await driver.getWindowHandle();
+  await driver.switchTo().window(pageHandle);
+  await driver.get(site.url('frames.html'));
+  await driver.switchTo().window(panelHandle);
+  // Firefox maps each iframe to its frame ID (runtime.getFrameId), so placement is exact.
+  await waitForText(
+    driver,
+    '[data-testid="inspector-output"]',
+    /iframe "Payment" \(127\.0\.0\.1:\d+\/frame-child\.html\):\n\s+form:\n\s+\[\d+\] textbox "Card number"/,
+  );
+
+  await driver.findElement(By.css('button[aria-label="Show IDs on the page"]')).click();
+  await driver.switchTo().window(pageHandle);
+  await driver.wait(until.elementLocated(By.css('tabnaut-labels')), 10_000);
+  await driver.switchTo().window(panelHandle);
+  await driver.findElement(By.css('button[aria-label="Show IDs on the page"]')).click();
+  await driver.switchTo().window(pageHandle);
+  await driver.wait(
+    async () => (await driver.findElements(By.css('tabnaut-labels'))).length === 0,
+    10_000,
+  );
+});
+
+test('allowing a new site from the sidebar grants just that site', async ({ driver, site }) => {
+  // localhost is a different site from 127.0.0.1, which the e2e build may read.
+  const port = new URL(site.origin).port;
+  await openPanelFor(driver, `http://localhost:${port}/react-form.html`);
+  await waitForAttribute(driver, '[data-testid="site-bar"]', 'data-state', 'needs-permission');
+
+  await driver
+    .findElement(By.xpath(`//button[normalize-space()="Allow on localhost:${port}"]`))
+    .click();
+  await waitForAttribute(driver, '[data-testid="site-bar"]', 'data-state', 'allowed');
+  const granted = (await driver.executeAsyncScript(
+    'const done = arguments[arguments.length - 1]; browser.permissions.getAll().then((p) => done(p.origins));',
+  )) as string[];
+  expect(granted).toContain('http://localhost/*');
+  expect(granted).not.toContain('<all_urls>');
+
+  await driver.findElement(By.css('button[aria-label="Inspect page"]')).click();
+  await waitForText(driver, '[data-testid="inspector-output"]', /textbox "Full name"/);
+});
+
+test('a labeled screenshot asks for all-sites access, then captures', async ({ driver, site }) => {
+  // The page gets its own window so it stays the visible tab there.
+  await openPanelFor(driver, site.url('react-form.html'), true);
+  await driver.findElement(By.css('button[aria-label="Inspect page"]')).click();
+  await waitForText(driver, '[data-testid="inspector-output"]', /textbox "Full name"/);
+
+  await driver.findElement(By.css('button[aria-label="Labeled screenshot"]')).click();
+  const image = await driver.wait(
+    until.elementLocated(By.css('[data-testid="screenshot"]')),
+    15_000,
+  );
+  expect(await image.getAttribute('src')).toMatch(/^data:image\/jpeg;base64,/);
+  await waitForText(driver, 'figure.shot figcaption', /^\d+ labels · \d+×\d+$/);
+  const caption = await driver.findElement(By.css('figure.shot figcaption')).getText();
+  expect(Number(caption.split(' ')[0])).toBeGreaterThanOrEqual(8);
 });

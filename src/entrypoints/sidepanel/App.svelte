@@ -2,10 +2,21 @@
 import { onMount, tick } from 'svelte';
 import icon from '@/assets/icon.svg';
 import { loadChat, saveChat } from '@/chat/chat-store';
-import { runTurn } from '@/chat/run-turn';
-import type { ChatMessage } from '@/chat/types';
+import { pageTools } from '@/chat/page-tools';
+import { runTurn, type ToolEvent } from '@/chat/run-turn';
+import type { ChatActivity, ChatMessage } from '@/chat/types';
 import { createModel } from '@/llm/create-model';
 import { describeError } from '@/llm/errors';
+import { currentTab, watchCurrentTab } from '@/page/current-tab';
+import { PageReadError, PageReader } from '@/page/read-page';
+import {
+  accessFor,
+  hasAllSitesAccess,
+  hostOf,
+  type PageAccess,
+  requestSiteAccess,
+  watchPermissions,
+} from '@/page/site-access';
 import { isPingResponse, type PingRequest, type PingResponse } from '@/shared/messages';
 import {
   defaultSettings,
@@ -17,6 +28,8 @@ import {
 } from '@/shared/providers';
 import { loadSettings, watchSettings } from '@/shared/settings-store';
 import Icon from '@/ui/Icon.svelte';
+import Inspector from './Inspector.svelte';
+import SiteBar from './SiteBar.svelte';
 
 type Status =
   | { state: 'checking' }
@@ -29,6 +42,10 @@ let messages = $state<ChatMessage[]>([]);
 let input = $state('');
 let controller = $state<AbortController | null>(null);
 let scroller = $state<HTMLElement>();
+let access = $state<PageAccess>({ state: 'no-tab' });
+let allSites = $state(false);
+let inspecting = $state(false);
+const reader = new PageReader();
 
 const resolved: ResolveResult = $derived(resolveProvider(settings));
 const busy = $derived(controller !== null);
@@ -42,8 +59,76 @@ onMount(() => {
     messages = loaded;
     void scrollToEnd();
   });
-  return watchSettings((changed) => (settings = changed));
+  void refreshAccess();
+  const stopSettings = watchSettings((changed) => (settings = changed));
+  const stopTab = watchCurrentTab(() => void refreshAccess());
+  const stopPermissions = watchPermissions(() => void refreshAccess());
+  const forget = (tabId: number) => reader.forget(tabId);
+  browser.tabs.onRemoved.addListener(forget);
+  return () => {
+    stopSettings();
+    stopTab();
+    stopPermissions();
+    browser.tabs.onRemoved.removeListener(forget);
+  };
 });
+
+async function refreshAccess() {
+  const [tab, all] = await Promise.all([currentTab(), hasAllSitesAccess()]);
+  allSites = all;
+  access = await accessFor(
+    tab,
+    import.meta.env.BROWSER === 'firefox' ? 'firefox' : 'chrome',
+    browser.permissions,
+  );
+}
+
+function allowSite() {
+  if (access.state !== 'needs-permission') return;
+  // No await before this call: Firefox only prompts during the click.
+  void requestSiteAccess(access.url).then(() => refreshAccess());
+}
+
+/** Reads the current tab for the chat's read_page tool. */
+async function readForTool(mode: 'elements' | 'text') {
+  const tab = await currentTab();
+  if (tab?.id === undefined) throw new PageReadError('unknown', 'There is no open tab.');
+  const state = await accessFor(
+    tab,
+    import.meta.env.BROWSER === 'firefox' ? 'firefox' : 'chrome',
+    browser.permissions,
+  );
+  access = state;
+  if (state.state === 'restricted') throw new PageReadError('restricted', state.reason);
+  if (state.state !== 'allowed') {
+    throw new PageReadError('no-access', 'Tabnaut doesn’t have access to this site.');
+  }
+  if (mode === 'text') {
+    const read = await reader.readText(tab.id);
+    return { url: state.url, text: read.text };
+  }
+  const read = await reader.snapshot(tab.id);
+  return { url: read.page.url, text: read.formatted.text };
+}
+
+function activityFor(event: ToolEvent, host: string): ChatActivity {
+  const label = event.type === 'call' ? `Reading ${host}…` : `Read ${host}`;
+  const activity: ChatActivity = { id: event.id, label, status: 'running' };
+  if (event.type === 'result') {
+    const output = typeof event.output === 'string' ? event.output : '';
+    if (output.startsWith('<page_content')) {
+      activity.status = 'done';
+      activity.detail = `~${Math.ceil(output.length / 3.5).toLocaleString()} tokens`;
+    } else {
+      activity.status = 'error';
+      activity.label = `Couldn’t read ${host}`;
+    }
+  } else if (event.type === 'error') {
+    activity.status = 'error';
+    activity.label = `Couldn’t read ${host}`;
+  }
+  return activity;
+}
 
 async function pingBackground() {
   try {
@@ -103,8 +188,22 @@ async function send() {
       model: await createModel(provider),
       history,
       signal: turn.signal,
+      tools: pageTools({
+        readElements: () => readForTool('elements'),
+        readText: () => readForTool('text'),
+      }),
       onText: (delta) => {
         live.text += delta;
+        void scrollToEnd();
+      },
+      onTool: (event) => {
+        const host = access.state === 'no-tab' ? 'the page' : hostOf(access.url);
+        const next = activityFor(event, host);
+        const list = live.activity ?? [];
+        const index = list.findIndex((item) => item.id === event.id);
+        if (index >= 0) list[index] = next;
+        else list.push(next);
+        live.activity = list;
         void scrollToEnd();
       },
     });
@@ -149,6 +248,17 @@ function onKeydown(event: KeyboardEvent) {
     >
       {resolved.ok ? resolved.provider.model : 'No model set'}
     </button>
+    <button
+      class="icon"
+      class:active={inspecting}
+      type="button"
+      aria-label="Inspect page"
+      aria-pressed={inspecting}
+      title="What Tabnaut sees on this page"
+      onclick={() => (inspecting = !inspecting)}
+    >
+      <Icon name="scan" />
+    </button>
     <button class="icon" type="button" aria-label="New chat" title="New chat" onclick={newChat}>
       <Icon name="new-chat" />
     </button>
@@ -164,7 +274,9 @@ function onKeydown(event: KeyboardEvent) {
   </header>
 
   <main class="scroll" bind:this={scroller}>
-    {#if messages.length === 0}
+    {#if inspecting}
+      <Inspector {access} {reader} {allSites} onclose={() => (inspecting = false)} />
+    {:else if messages.length === 0}
       <section class="welcome">
         <img class="hero" src={icon} alt="" width="64" height="64">
         <h1>Hello Tabnaut</h1>
@@ -173,7 +285,8 @@ function onKeydown(event: KeyboardEvent) {
           asking before anything sensitive.
         </p>
         <p class="small">
-          For now Tabnaut can chat; reading and acting on pages arrives in the next phases.
+          For now Tabnaut can read the page you're on and answer questions about it. Acting on pages
+          arrives in the next phase.
         </p>
         {#if !resolved.ok}
           <div class="callout" data-testid="setup-callout">
@@ -198,6 +311,25 @@ function onKeydown(event: KeyboardEvent) {
             {#if message.role === 'assistant' && message.model}
               <span class="author">{message.model}</span>
             {/if}
+            {#if message.activity?.length}
+              <ul class="activity">
+                {#each message.activity as item (item.id)}
+                  <li data-status={item.status} data-testid="activity">
+                    <Icon
+                      name={item.status === 'error'
+                        ? 'cross'
+                        : item.status === 'done'
+                          ? 'check'
+                          : 'scan'}
+                      size={13}
+                    />
+                    {item.label}{#if item.detail}
+                      <span class="muted"> · {item.detail}</span>
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+            {/if}
             {#if message.text}
               <div class="text">{message.text}</div>
             {:else if message.status === 'streaming'}
@@ -215,12 +347,15 @@ function onKeydown(event: KeyboardEvent) {
   </main>
 
   <footer class="composer">
+    <SiteBar {access} onallow={allowSite} />
     <div class="box">
       <textarea
         rows="2"
         bind:value={input}
         onkeydown={onKeydown}
-        placeholder={resolved.ok ? 'Ask Tabnaut anything' : 'Set up a model in Settings first'}
+        placeholder={resolved.ok
+          ? 'Ask about this page, or anything'
+          : 'Set up a model in Settings first'}
         aria-label="Message to Tabnaut"
         disabled={!resolved.ok}
       ></textarea>
@@ -384,6 +519,33 @@ h1 {
 
 .muted {
   color: var(--muted);
+}
+
+.activity {
+  list-style: none;
+  margin: 0 0 4px;
+  padding: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.activity li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.activity li[data-status="done"] :global(svg) {
+  color: var(--ok);
+}
+
+.activity li[data-status="error"] {
+  color: var(--danger);
+}
+
+.icon.active {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .tag {

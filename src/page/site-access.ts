@@ -1,0 +1,116 @@
+/**
+ * Per-site access. Tabnaut asks for no host permissions at install; the user
+ * grants each site from the panel (`optional_host_permissions`). Browser
+ * pages and store pages can never be read, whatever the user grants.
+ */
+
+export type PageAccess =
+  | { state: 'no-tab' }
+  | { state: 'restricted'; tabId: number; url: string; host: string; reason: string }
+  | { state: 'needs-permission'; tabId: number; url: string; host: string }
+  | { state: 'allowed'; tabId: number; url: string; host: string };
+
+export type BrowserName = 'chrome' | 'firefox';
+
+/** The match pattern for a page's site, e.g. `https://example.com/*` (all ports). */
+export function originPattern(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  return `${parsed.protocol}//${parsed.hostname}/*`;
+}
+
+export function hostOf(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return parsed.host || parsed.protocol.replace(':', '');
+  } catch {
+    return url;
+  }
+}
+
+/** Store pages that browsers never let extensions script. */
+const PROTECTED_HOSTS: Record<BrowserName, RegExp[]> = {
+  chrome: [/^chromewebstore\.google\.com$/, /^chrome\.google\.com$/],
+  firefox: [/^addons\.mozilla\.org$/, /^accounts-static\.cdn\.mozilla\.net$/],
+};
+
+/** Why a page can't be read at all, or null if it can be with permission. */
+export function restrictedReason(url: string, browserName: BrowserName): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return 'This tab has no web page.';
+  }
+  if (parsed.protocol === 'file:') return 'Tabnaut can’t read local files.';
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return 'Browsers don’t let extensions read their own pages.';
+  }
+  if (PROTECTED_HOSTS[browserName].some((pattern) => pattern.test(parsed.hostname))) {
+    return 'The browser doesn’t let extensions read its add-on store.';
+  }
+  return null;
+}
+
+export interface TabLike {
+  id?: number;
+  url?: string;
+}
+
+export interface PermissionsApi {
+  contains(permissions: { origins: string[] }): Promise<boolean>;
+}
+
+export async function accessFor(
+  tab: TabLike | undefined,
+  browserName: BrowserName,
+  permissions: PermissionsApi,
+): Promise<PageAccess> {
+  if (tab?.id === undefined || !tab.url) return { state: 'no-tab' };
+  const { id: tabId, url } = tab;
+  const host = hostOf(url);
+  const reason = restrictedReason(url, browserName);
+  if (reason) return { state: 'restricted', tabId, url, host, reason };
+  const pattern = originPattern(url) as string;
+  return (await permissions.contains({ origins: [pattern] }))
+    ? { state: 'allowed', tabId, url, host }
+    : { state: 'needs-permission', tabId, url, host };
+}
+
+/**
+ * Asks the user to let Tabnaut read this site. Call it straight from a click
+ * handler, before any `await`: Firefox only shows the prompt during a user
+ * gesture.
+ */
+export function requestSiteAccess(url: string): Promise<boolean> {
+  const pattern = originPattern(url);
+  if (!pattern) return Promise.resolve(false);
+  return browser.permissions.request({ origins: [pattern] });
+}
+
+export const ALL_SITES = '<all_urls>';
+
+/** Screenshots need access to all sites in both browsers (`tabs.captureVisibleTab`). */
+export function hasAllSitesAccess(): Promise<boolean> {
+  return browser.permissions.contains({ origins: [ALL_SITES] });
+}
+
+/** Like `requestSiteAccess`, call it straight from a click handler. */
+export function requestAllSitesAccess(): Promise<boolean> {
+  return browser.permissions.request({ origins: [ALL_SITES] });
+}
+
+/** Calls `onChange` whenever Tabnaut gains or loses a permission. */
+export function watchPermissions(onChange: () => void): () => void {
+  browser.permissions.onAdded.addListener(onChange);
+  browser.permissions.onRemoved.addListener(onChange);
+  return () => {
+    browser.permissions.onAdded.removeListener(onChange);
+    browser.permissions.onRemoved.removeListener(onChange);
+  };
+}

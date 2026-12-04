@@ -30,11 +30,30 @@ describe('manifest config', () => {
     expect(manifest.browser_specific_settings).toBeUndefined();
   });
 
-  it('asks for no host permissions yet', async () => {
+  it('asks for page access per site at runtime, never at install', async () => {
     for (const browser of ['chrome', 'firefox'] as const) {
       const manifest = await manifestFor(browser);
       expect(manifest.host_permissions).toBeUndefined();
-      expect(manifest.permissions).toEqual(['storage']);
+      expect(manifest.permissions).toEqual(['storage', 'scripting', 'tabs']);
+      expect(manifest.optional_host_permissions).toEqual(['<all_urls>']);
+      expect(manifest.content_scripts).toBeUndefined();
     }
+  });
+
+  it('lets only e2e builds read the local test servers', async () => {
+    if (typeof config.manifest !== 'function') throw new Error('Expected a manifest function');
+    const manifest = await config.manifest({
+      browser: 'chrome',
+      manifestVersion: 3,
+      mode: 'e2e',
+      command: 'build',
+    });
+    expect(manifest.host_permissions).toEqual(['http://127.0.0.1/*']);
+  });
+
+  it('keeps local-only files out of the sources zip Mozilla reviews', () => {
+    expect(config.zip?.excludeSources).toEqual(
+      expect.arrayContaining(['docs/**', '.claude/**', '**/CLAUDE*.md']),
+    );
   });
 });

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Checkout</title>
+  </head>
+  <body>
+    <main>
+      <h1>Checkout</h1>
+      <iframe
+        title="Address form"
+        src="frame-child.html?kind=address"
+        width="420"
+        height="160"
+      ></iframe>
+      <iframe id="payment" title="Payment" width="420" height="140"></iframe>
+      <button type="button">Place order</button>
+    </main>
+    <script>
+    // The payment frame comes from another origin, given as ?cross=<origin>.
+    const cross = new URLSearchParams(location.search).get('cross');
+    if (cross) document.getElementById('payment').src = `${cross}/frame-child.html?kind=payment`;
+    </script>
+  </body>
+</html>

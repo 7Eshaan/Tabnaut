@@ -59,8 +59,10 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
+      # Playwright's Chromium loads the extension; its Firefox runs the page
+      # reader on plain pages. Release Firefox (below) loads the extension.
+      - name: Install Playwright browsers
+        run: pnpm exec playwright install --with-deps chromium firefox
       - uses: browser-actions/setup-firefox@v1
         with:
           firefox-version: latest

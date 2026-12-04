@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 interface ChatRequest {
   model: string;
   stream?: boolean;
-  tools?: unknown[];
+  tools?: Array<{ function?: { name?: string } }>;
   messages: Array<{ role: string; content: unknown }>;
 }
 
@@ -31,20 +31,50 @@ function lastUserText(body: ChatRequest): string {
   return '';
 }
 
-function reply(body: ChatRequest): { text?: string; toolCall?: boolean } {
-  const hasToolResult = body.messages.some((m) => m.role === 'tool');
-  if (body.tools?.length && !hasToolResult) return { toolCall: true };
-  if (hasToolResult) return { text: 'The launch code is TABNAUT-42.' };
+function contentText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  return JSON.stringify(content ?? '');
+}
+
+/**
+ * Scripted behaviour: call `get_launch_code` when offered (the connection
+ * test), call `read_page` when asked about "this page", and answer from
+ * tool results.
+ */
+function reply(body: ChatRequest): { text?: string; toolCall?: ToolCall } {
+  const tools = new Set(body.tools?.map((tool) => tool.function?.name));
+  const toolResult = body.messages.findLast((m) => m.role === 'tool');
   const said = lastUserText(body);
+  if (toolResult) {
+    const content = contentText(toolResult.content);
+    if (content.includes('page_content')) {
+      const title = /Page: ([^\n\\"]+)/.exec(content)?.[1] ?? 'unknown';
+      return { text: `I read the page "${title}".` };
+    }
+    if (content.includes('Allow')) return { text: 'Please allow Tabnaut on this site first.' };
+    return { text: 'The launch code is TABNAUT-42.' };
+  }
+  if (tools.has('get_launch_code')) {
+    return { toolCall: call('get_launch_code', { mission: 'apollo' }) };
+  }
+  if (tools.has('read_page') && /this page/i.test(said)) {
+    return { toolCall: call('read_page', { mode: 'elements' }) };
+  }
   if (said.includes('"ready"')) return { text: 'ready' };
   return { text: `Hello from the mock model. You said: ${said}` };
 }
 
-const toolCall = {
-  id: 'call_1',
+interface ToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
+
+const call = (name: string, input: unknown): ToolCall => ({
+  id: `call_${name}`,
   type: 'function',
-  function: { name: 'get_launch_code', arguments: '{"mission":"apollo"}' },
-};
+  function: { name, arguments: JSON.stringify(input) },
+});
 const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
 
 function send(res: ServerResponse, status: number, body?: unknown) {
@@ -53,7 +83,7 @@ function send(res: ServerResponse, status: number, body?: unknown) {
 }
 
 function chatCompletion(res: ServerResponse, body: ChatRequest) {
-  const { text, toolCall: callTool } = reply(body);
+  const { text, toolCall } = reply(body);
   const base = { id: 'chatcmpl-mock', created: 0, model: body.model };
 
   if (!body.stream) {
@@ -63,10 +93,10 @@ function chatCompletion(res: ServerResponse, body: ChatRequest) {
       choices: [
         {
           index: 0,
-          message: callTool
+          message: toolCall
             ? { role: 'assistant', content: null, tool_calls: [toolCall] }
             : { role: 'assistant', content: text },
-          finish_reason: callTool ? 'tool_calls' : 'stop',
+          finish_reason: toolCall ? 'tool_calls' : 'stop',
         },
       ],
       usage,
@@ -77,11 +107,15 @@ function chatCompletion(res: ServerResponse, body: ChatRequest) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
   const chunk = (delta: unknown, finish: string | null) =>
     `data: ${JSON.stringify({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
-  // Stream word by word so the panel really renders partial text.
-  const words = (text ?? '').split(/(?<= )/);
   res.write(chunk({ role: 'assistant', content: '' }, null));
-  for (const word of words) res.write(chunk({ content: word }, null));
-  res.write(chunk({}, 'stop'));
+  if (toolCall) {
+    res.write(chunk({ tool_calls: [{ index: 0, ...toolCall }] }, null));
+    res.write(chunk({}, 'tool_calls'));
+  } else {
+    // Stream word by word so the panel really renders partial text.
+    for (const word of (text ?? '').split(/(?<= )/)) res.write(chunk({ content: word }, null));
+    res.write(chunk({}, 'stop'));
+  }
   res.write(
     `data: ${JSON.stringify({ ...base, object: 'chat.completion.chunk', choices: [], usage })}\n\n`,
   );

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Visibility rules</title>
+    <style>
+    .sr-skip {
+      position: absolute;
+      left: -9999px;
+    }
+    .custom-check input {
+      opacity: 0;
+      position: absolute;
+      width: 16px;
+      height: 16px;
+    }
+    .custom-check span::before {
+      content: "☐ ";
+    }
+    .zero {
+      width: 0;
+      height: 0;
+      padding: 0;
+      border: 0;
+      overflow: hidden;
+    }
+    .far {
+      margin-top: 3000px;
+    }
+    </style>
+  </head>
+  <body>
+    <a class="sr-skip" href="#main">Skip to content</a>
+    <main id="main">
+      <h1>Visibility rules</h1>
+      <button type="button">Visible button</button>
+      <button type="button" style="display: none;">Hidden by display</button>
+      <div style="visibility: hidden;">
+        <button type="button">Hidden by visibility</button>
+        <span style="visibility: visible;">Visible child text</span>
+      </div>
+      <button type="button" hidden>Hidden attribute</button>
+      <div aria-hidden="true"><button type="button">Aria hidden</button></div>
+      <div inert><button type="button">Inert button</button></div>
+      <button type="button" class="zero">Zero size</button>
+      <div style="opacity: 0;"><button type="button">Transparent</button></div>
+      <label class="custom-check"><input type="checkbox"><span>Accept terms</span></label>
+      <details>
+        <summary>More info</summary>
+        <p>Secret details</p>
+      </details>
+      <section style="content-visibility: hidden;"><p>Skipped content</p></section>
+      <label>Password <input type="password" value="hunter2"></label>
+      <label>Card <input autocomplete="cc-number" value="4242424242424242"></label>
+      <p>Some <strong>inline</strong> text that <em>belongs</em> together.</p>
+      <p class="far"><button type="button">Far below</button></p>
+    </main>
+  </body>
+</html>

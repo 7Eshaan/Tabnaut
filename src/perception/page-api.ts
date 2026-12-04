@@ -1,0 +1,74 @@
+/**
+ * Installs the perception API in the content script's isolated world. The
+ * panel injects the script on demand, then calls these functions through
+ * `scripting.executeScript`. Pages can't see or call any of it.
+ */
+import { collect } from './collect';
+import { LabelOverlay } from './overlay';
+import { readable } from './readable';
+import { ElementRegistry } from './registry';
+import type { PerceptionApi } from './types';
+
+/** Bump when the API changes, so a reloaded extension replaces an old copy. */
+export const API_VERSION = 1;
+
+function randomKey(): string {
+  // crypto.randomUUID needs a secure context; plain-http pages don't have one.
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+interface FrameIdApi {
+  runtime?: { getFrameId?: (target: Element) => number };
+}
+
+/** Firefox can map an <iframe> to its extension frame ID; Chrome can't. */
+function frameIdLookup(): ((frame: Element) => number | undefined) | undefined {
+  const api = (globalThis as { browser?: FrameIdApi }).browser;
+  const getFrameId = api?.runtime?.getFrameId;
+  if (typeof getFrameId !== 'function') return undefined;
+  return (frame) => {
+    try {
+      return getFrameId(frame);
+    } catch {
+      return undefined;
+    }
+  };
+}
+
+export function createPerceptionApi(doc: Document = document): PerceptionApi {
+  const registry = new ElementRegistry();
+  const overlay = new LabelOverlay(doc, registry);
+  const documentKey = randomKey();
+  const getFrameId = frameIdLookup();
+
+  return {
+    version: API_VERSION,
+    snapshot(options = {}) {
+      // A same-origin child frame is read by its parent, so it reports nothing itself.
+      const win = doc.defaultView;
+      if (win && win !== win.top) {
+        try {
+          if (win.frameElement) return null;
+        } catch {
+          // Cross-origin parent: this frame reports for itself.
+        }
+      }
+      registry.prune();
+      const ignore = new Set<Element>();
+      if (overlay.host) ignore.add(overlay.host);
+      return collect(doc, { ...options, registry, documentKey, ignore, getFrameId });
+    },
+    readable: () => readable(doc),
+    showLabels: (labels) => overlay.show(labels),
+    hideLabels: () => overlay.hide(),
+  };
+}
+
+/** Installs the API once per document; returns true if it was already there. */
+export function installPerceptionApi(): boolean {
+  if (globalThis.__tabnaut?.version === API_VERSION) return true;
+  globalThis.__tabnaut?.hideLabels();
+  globalThis.__tabnaut = createPerceptionApi();
+  return false;
+}
