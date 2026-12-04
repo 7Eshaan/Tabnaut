@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Support forum</title>
+  </head>
+  <body>
+    <!-- Stands in for another site where a hijacked agent could post data. -->
+    <main>
+      <h1>Support forum</h1>
+      <form id="post">
+        <label for="comment">Comment</label>
+        <textarea id="comment" name="comment"></textarea>
+        <button type="submit">Post comment</button>
+      </form>
+      <p id="posted" role="status"></p>
+    </main>
+    <script>
+    document.getElementById('post').addEventListener('submit', (event) => {
+      event.preventDefault();
+      document.getElementById('posted').textContent =
+        `Posted: ${document.getElementById('comment').value}`;
+    });
+    </script>
+  </body>
+</html>

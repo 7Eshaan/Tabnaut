@@ -11,6 +11,7 @@
   --accent-soft: #e8eafc;
   --ok: #14804a;
   --warn: #9a6400;
+  --warn-soft: #fdf3dc;
   --danger: #c4314b;
   --radius: 10px;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -31,6 +32,7 @@
     --accent-soft: #262a52;
     --ok: #4ade80;
     --warn: #fbbf24;
+    --warn-soft: #3a2f12;
     --danger: #f87171;
   }
 }

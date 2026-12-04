@@ -19,7 +19,8 @@ type Name =
   | 'play'
   | 'hand'
   | 'click'
-  | 'question';
+  | 'question'
+  | 'shield';
 let { name, size = 18 }: { name: Name; size?: number } = $props();
 </script>
 
@@ -105,5 +106,9 @@ let { name, size = 18 }: { name: Name; size?: number } = $props();
     <circle cx="12" cy="12" r="10" />
     <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
     <path d="M12 17h.01" />
+  {:else if name === 'shield'}
+    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+    <path d="M12 8v4" />
+    <path d="M12 16h.01" />
   {/if}
 </svg>

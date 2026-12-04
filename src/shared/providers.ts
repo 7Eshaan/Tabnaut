@@ -89,8 +89,10 @@ export const settingsSchema = z.object({
     .object({
       /** Chrome builds with the debugger permission only: real mouse and key events. */
       trustedInput: z.boolean().default(false),
+      /** Ask before risky steps only (the default), or before every step. */
+      approval: z.enum(['risky', 'every']).default('risky'),
     })
-    .default({ trustedInput: false }),
+    .default({ trustedInput: false, approval: 'risky' }),
 });
 export type Settings = z.infer<typeof settingsSchema>;
 

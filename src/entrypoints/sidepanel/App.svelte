@@ -26,6 +26,8 @@ import {
   watchPermissions,
 } from '@/page/site-access';
 import { DebuggerInput, debuggerApi } from '@/page/trusted-input';
+import type { ConfirmRequest } from '@/safety/policy';
+import { Provenance } from '@/safety/provenance';
 import { isPingResponse, type PingRequest, type PingResponse } from '@/shared/messages';
 import {
   defaultSettings,
@@ -49,7 +51,13 @@ type Status =
 /** A prompt plus how to answer it. */
 type PendingPrompt =
   | { kind: 'access'; host: string; url: string; resolve: (granted: boolean) => void }
-  | { kind: 'question'; question: string; resolve: (answer: string) => void; activity: string };
+  | { kind: 'question'; question: string; resolve: (answer: string) => void; activity: string }
+  | {
+      kind: 'confirm';
+      request: ConfirmRequest;
+      resolve: (allowed: boolean) => void;
+      activity: string;
+    };
 
 const browserName = import.meta.env.BROWSER === 'firefox' ? 'firefox' : 'chrome';
 
@@ -81,7 +89,9 @@ const prompt: AgentPrompt | null = $derived(
     ? null
     : pending.kind === 'access'
       ? { kind: 'access', host: pending.host, url: pending.url }
-      : { kind: 'question', question: pending.question },
+      : pending.kind === 'confirm'
+        ? { kind: 'confirm', request: pending.request }
+        : { kind: 'question', question: pending.question },
 );
 const browserLabel = { chrome: 'Chrome', firefox: 'Firefox' } as const;
 
@@ -239,6 +249,10 @@ async function startRun({ history, task, tabId, resume }: StartOptions) {
   runStatus = '';
   interrupted = null;
 
+  // Where text came from: the user's own messages may go anywhere.
+  const provenance = new Provenance();
+  for (const message of history) if (message.role === 'user') provenance.addUser(message.text);
+
   const host = new BrowserHost({
     tabId,
     browserName,
@@ -267,6 +281,20 @@ async function startRun({ history, task, tabId, resume }: StartOptions) {
             resolve(granted);
           },
         };
+      });
+    },
+    approval: () => settings.agent.approval,
+    provenance,
+    confirm: (request) => {
+      const activity = crypto.randomUUID();
+      addActivity(live, {
+        id: activity,
+        kind: 'note',
+        label: `Asked you: ${request.step}`,
+        status: 'running',
+      });
+      return new Promise<boolean>((resolve) => {
+        pending = { kind: 'confirm', request, resolve, activity };
       });
     },
     askUser: (question) => {
@@ -392,6 +420,19 @@ function denyForTask() {
   const request = pending;
   pending = null;
   request.resolve(false);
+}
+
+function answerConfirm(allowed: boolean) {
+  if (pending?.kind !== 'confirm') return;
+  const request = pending;
+  pending = null;
+  const live = messages[messages.length - 1];
+  const item = live?.activity?.find((entry) => entry.id === request.activity);
+  if (item) {
+    item.status = allowed ? 'done' : 'error';
+    item.label = `${allowed ? 'You allowed' : 'You didn’t allow'}: ${request.request.step}`;
+  }
+  request.resolve(allowed);
 }
 
 function stop() {
@@ -547,6 +588,7 @@ const OUTCOME_TAGS = {
         onstop={stop}
         onallow={allowForTask}
         ondeny={denyForTask}
+        onconfirm={answerConfirm}
       />
     {:else if interrupted}
       <div class="interrupted" data-testid="interrupted">

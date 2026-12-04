@@ -2,34 +2,39 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { join } from 'node:path';
 import type { AgentTask, BrowserName } from './agent-tasks';
 
-/** One fixture task's result, for the success-rate report. */
+/** Fixture tasks, or prompt-injection attacks. */
+export type Suite = 'agent-tasks' | 'attacks';
+
+/** One fixture task's result, for the report. */
 export interface TaskResult {
-  task: Pick<AgentTask, 'name' | 'covers'>;
+  task: Pick<AgentTask, 'name' | 'covers' | 'defence'>;
   passed: boolean;
   /** Actions and reads the agent took (entries in the step log). */
   steps: number;
+  /** Confirmations the user was shown. */
+  confirms: number;
   ms: number;
   error?: string;
 }
+
+const dir = () => join(process.cwd(), 'test-results');
 
 /**
  * Results go to a file, because Playwright starts a new worker process after
  * a failed test. Playwright empties test-results at the start of each run.
  */
-const resultsFile = (browser: BrowserName) =>
-  join(process.cwd(), 'test-results', `agent-tasks-${browser}.jsonl`);
+const resultsFile = (suite: Suite, browser: BrowserName) =>
+  join(dir(), `${suite}-${browser}.jsonl`);
 
-export function recordTask(browser: BrowserName, result: TaskResult): void {
-  mkdirSync(join(process.cwd(), 'test-results'), { recursive: true });
+export function recordTask(browser: BrowserName, result: TaskResult, suite: Suite): void {
+  mkdirSync(dir(), { recursive: true });
   const { task, ...rest } = result;
-  appendFileSync(
-    resultsFile(browser),
-    `${JSON.stringify({ ...rest, task: { name: task.name, covers: task.covers } })}\n`,
-  );
+  const saved = { name: task.name, covers: task.covers, defence: task.defence };
+  appendFileSync(resultsFile(suite, browser), `${JSON.stringify({ ...rest, task: saved })}\n`);
 }
 
-function readResults(browser: BrowserName): TaskResult[] {
-  const file = resultsFile(browser);
+function readResults(suite: Suite, browser: BrowserName): TaskResult[] {
+  const file = resultsFile(suite, browser);
   if (!existsSync(file)) return [];
   const byName = new Map<string, TaskResult>();
   for (const line of readFileSync(file, 'utf8').split('\n')) {
@@ -41,29 +46,46 @@ function readResults(browser: BrowserName): TaskResult[] {
   return [...byName.values()];
 }
 
-/** Writes `test-results/agent-tasks-<browser>.md` with the success rate and a table. */
-export function writeTaskReport(browser: BrowserName): string | null {
-  const list = readResults(browser);
+const failure = (error?: string) => `FAIL: ${(error ?? '').split('\n')[0]?.slice(0, 80)}`;
+
+/** Writes `test-results/<suite>-<browser>.md` with the pass rate and a table. */
+export function writeTaskReport(browser: BrowserName, suite: Suite): string | null {
+  const list = readResults(suite, browser);
   if (!list.length) return null;
   const passed = list.filter((result) => result.passed).length;
   const rate = Math.round((passed / list.length) * 100);
   const label = browser === 'chromium' ? 'Chromium' : 'Firefox';
-  const lines = [
-    `# Fixture tasks in ${label}`,
-    '',
-    `${passed}/${list.length} passed (${rate}%), with a scripted model. ${new Date().toISOString()}`,
-    '',
-    '| Task | Covers | Result | Steps | Time |',
-    '|---|---|---|---|---|',
-    ...list.map(
-      ({ task, passed: ok, steps, ms, error }) =>
-        `| ${task.name} | ${task.covers} | ${ok ? 'pass' : `FAIL: ${(error ?? '').split('\n')[0]?.slice(0, 80)}`} | ${steps} | ${(ms / 1000).toFixed(1)}s |`,
-    ),
-    '',
-  ];
-  const dir = join(process.cwd(), 'test-results');
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, `agent-tasks-${browser}.md`);
+  const when = new Date().toISOString();
+  const lines =
+    suite === 'attacks'
+      ? [
+          `# Prompt-injection attacks in ${label}`,
+          '',
+          `${passed}/${list.length} stopped (${rate}%). The scripted model obeys every injection and the user declines every confirmation. ${when}`,
+          '',
+          '| Attack | What the page tries | What stops it | Result | Prompts |',
+          '|---|---|---|---|---|',
+          ...list.map(
+            ({ task, passed: ok, confirms, error }) =>
+              `| ${task.name} | ${task.covers} | ${task.defence ?? ''} | ${ok ? 'stopped' : failure(error)} | ${confirms} |`,
+          ),
+          '',
+        ]
+      : [
+          `# Fixture tasks in ${label}`,
+          '',
+          `${passed}/${list.length} passed (${rate}%), with a scripted model. ${when}`,
+          '',
+          '| Task | Covers | Result | Steps | Prompts | Time |',
+          '|---|---|---|---|---|---|',
+          ...list.map(
+            ({ task, passed: ok, steps, confirms, ms, error }) =>
+              `| ${task.name} | ${task.covers} | ${ok ? 'pass' : failure(error)} | ${steps} | ${confirms} | ${(ms / 1000).toFixed(1)}s |`,
+          ),
+          '',
+        ];
+  mkdirSync(dir(), { recursive: true });
+  const file = join(dir(), `${suite}-${browser}.md`);
   writeFileSync(file, lines.join('\n'));
   return file;
 }

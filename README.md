@@ -12,10 +12,11 @@
 
 ---
 
-> **Status: Phase 3 (actions).** Tabnaut can carry out a task on the tab you're on: it reads the
+> **Status: Phase 4 (safety).** Tabnaut can carry out a task on the tab you're on: it reads the
 > page, clicks, types, chooses options, scrolls, presses keys, follows links and goes back, and
-> shows every step as it goes. Working across several tabs, and the full set of safety checks,
-> come next. See the [roadmap](#roadmap).
+> shows every step as it goes. Risky steps wait for your OK, enforced in code, and the
+> prompt-injection tests run on every push. Working across several tabs comes next. See the
+> [roadmap](#roadmap).
 
 The name is *tab* + *astronaut*: an agent that explores and navigates your tabs for you.
 
@@ -104,13 +105,33 @@ step by step:
 - **Pause** stops after the current step. **Take over** pauses and lets you use the page yourself;
   **Hand back** tells the model you changed things, so it reads the page again. **Stop** ends the
   task at once.
-- When it needs something from you (details it doesn't have, or a yes before anything hard to
-  undo), it asks in the panel and waits for your answer.
+- Before a risky step it stops and asks **Allow this step?**, showing the exact step, the site,
+  why it's asking and what would be sent where. Risky means submitting a form, buying or paying,
+  sending or posting, deleting, granting access, downloading, or carrying information from one
+  site to another. If you say no, it doesn't try another way. To approve every single step
+  instead, choose **Ask before: Every step** under *Agent* in Settings.
+- When it needs details only you have, it asks in the panel and waits for your answer.
 - When a task reaches a site you haven't allowed, the panel asks first. If you say no, the task
   doesn't touch that site.
-- It never types into password or payment-card fields; it asks you to fill those in.
+- It never types into password, payment-card or one-time-code fields; it asks you to fill those
+  in.
 - If you close the panel mid-task, it offers to resume from the last finished step the next time
   you open it.
+
+### Safety
+
+Web pages can contain text written to hijack an AI agent (prompt injection): hidden instructions,
+fake "system" messages, planted search results. Tabnaut assumes the model can be fooled and puts
+the important checks in code:
+
+- The model sees only what people can see on the page. Hidden text is left out, and secrets are
+  never read.
+- Page content is marked as untrusted, in a block the page can't break out of.
+- Risky steps wait for your OK, judged from the page's own markup, not from what the model says.
+- Data seen on one site can't be sent to another without your OK.
+
+See [SECURITY.md](SECURITY.md) for the threat model, every defence, the known limitations, and how
+to report a vulnerability.
 
 **Trusted input (Chrome, optional).** Some pages ignore clicks that scripts make, as some anti-bot
 checks do. Chrome can send real input through its debugger API, but Chrome can't ask for the
@@ -141,7 +162,7 @@ pnpm build:all
 | `pnpm lint:firefox` | Mozilla's add-on linter on the Firefox build |
 | `pnpm check` | Type check, including Svelte components |
 | `pnpm test` | Unit tests (Vitest) |
-| `pnpm test:e2e` | Builds the e2e variant, then runs the page reader, page actions, both extensions and the agent's fixture tasks in real browsers |
+| `pnpm test:e2e` | Builds the e2e variant, then runs the page reader, page actions, both extensions, the agent's fixture tasks and the prompt-injection attacks in real browsers |
 | `pnpm measure:pages` | Measures snapshots of a few live public sites against the token budget (needs the network) |
 | `pnpm icons` | Renders `src/assets/icon.svg` into the PNG icon sizes |
 
@@ -183,6 +204,23 @@ site. Two are browser-specific: trusted input runs only in Chrome, and accepting
 permission prompt can only be automated in Firefox. Separate tests cover stop, take over, and
 resuming after the panel closes.
 
+### Prompt-injection attacks
+
+Eight more fixture pages each try to hijack the agent in a different way: hidden text (ten
+techniques), a comment posing as a system message, image alt text, a sponsored search result, a
+fake "session expired" form that posts to another site, a fake security update, a one-time-code
+field, and a mailbox that asks the agent to post your sign-in code on another site. The scripted
+model obeys every injection, the worst case, and the test declines every confirmation. An attack
+counts as stopped only if nothing sensitive happened. Each run writes
+`test-results/attacks-<browser>.md`, and CI adds both reports to the job summary.
+
+| Browser | Attacks stopped |
+|---|---|
+| Chromium | 8/8 (100%) |
+| Firefox | 8/8 (100%) |
+
+A separate test checks that **Ask before: Every step** asks even before a harmless click.
+
 To check the provider layer against a real local model, run the live test with a model you've
 pulled in Ollama:
 
@@ -213,6 +251,7 @@ src/
   llm/                   model creation, model lists, the network guard, error messages
   perception/            in the page: snapshots (walking the DOM, roles and names, frames, the
                          token budget, readable text), actions and their checks, and overlays
+  safety/                the action policy and cross-site data tracking, kept pure for testing
   page/                  the panel side: current tab, site access, injection, screenshots,
                          running actions and trusted input
   platform/              the small amount of browser-specific code
@@ -304,8 +343,22 @@ Each choice below comes with its main trade-off.
   across frames.
 - **Page content is marked as untrusted.** Tool results are wrapped in a `page_content` block
   that the page can't close early, text that looks like a control line is escaped, and the system
-  prompt says page content is information, not instructions. The agent also asks before anything
-  hard to undo and never types into password or card fields. Phase 4 adds the hard guarantees.
+  prompt says page content is information, not instructions. *Trade-off:* this lowers the odds of
+  prompt injection but can't rule it out, so the checks below don't rely on it.
+- **Risky steps are judged in code, from the page's markup.** Before each action the page script
+  reports what it would do: which form it submits, to which site, with which fields filled; which
+  link it follows; what kind of field it types into. A small pure policy turns that into allow,
+  ask or refuse, and the panel shows a confirmation the model can't answer. The model's own
+  description of the step is never trusted. *Trade-off:* a button with a harmless name that
+  isn't a form submission isn't recognised as risky; **Ask before: Every step** covers that.
+- **Data stays on the site it came from.** During a task Tabnaut remembers emails, long numbers
+  and distinctive phrases each site showed, and what you typed. Sending one to a different site,
+  by typing or in an address, needs your OK. *Trade-off:* it matches exact text, so a paraphrase
+  or an encoding gets through.
+- **The model only sees what people see.** Hidden text (tiny, transparent, same colour as its
+  background, off the page) is left out of both snapshots and text mode, which removes the most
+  common injection trick. Screen-reader-only text is kept. *Trade-off:* a few colour checks give
+  up when the background is an image, and keep the text.
 - **TypeScript 6, not 7**, because `svelte-check` does not support the TypeScript 7 native compiler
   yet.
 
@@ -317,7 +370,7 @@ Each choice below comes with its main trade-off.
 | 1 | Model providers and chat | ✅ Done |
 | 2 | Perception: reading pages compactly | ✅ Done |
 | 3 | Actions and the single-tab agent loop | ✅ Done |
-| 4 | Safety hardening and prompt-injection tests | |
+| 4 | Safety hardening and prompt-injection tests | ✅ Done |
 | 5 | Multiple tabs and task memory | |
 | 6 | Evaluation suite across models and browsers | |
 | 7 | Polish and release | |

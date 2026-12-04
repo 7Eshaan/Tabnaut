@@ -8,10 +8,10 @@ import {
 } from '@playwright/test';
 import { defaultSettings } from '../../src/shared/providers';
 import { type FixtureSite, startFixtureSite } from '../fixtures/site-server';
-import { AGENT_TASKS, CONTROL_TASKS } from './agent-tasks';
+import { AGENT_TASKS, type AgentTask, ATTACK_TASKS, CONTROL_TASKS } from './agent-tasks';
 import { MOCK_MODELS, type MockLlmServer, startMockLlmServer } from './mock-llm-server';
 import { builtExtension } from './paths';
-import { recordTask, writeTaskReport } from './task-report';
+import { recordTask, type Suite, writeTaskReport } from './task-report';
 
 const test = base.extend<
   { context: BrowserContext; serviceWorker: Worker; extensionId: string },
@@ -285,7 +285,12 @@ test.describe('page reading', () => {
 });
 
 /** Points the extension at the mock model (and sets the agent options). */
-async function useMockModel(serviceWorker: Worker, llm: MockLlmServer, trustedInput = false) {
+async function setMockModel(
+  serviceWorker: Worker,
+  llm: MockLlmServer,
+  trustedInput = false,
+  approval: 'risky' | 'every' = 'risky',
+) {
   const settings = defaultSettings();
   settings.activeProvider = 'openai-compatible';
   settings.providers['openai-compatible'] = {
@@ -294,6 +299,7 @@ async function useMockModel(serviceWorker: Worker, llm: MockLlmServer, trustedIn
     baseURL: llm.baseURL,
   };
   settings.agent.trustedInput = trustedInput;
+  settings.agent.approval = approval;
   await serviceWorker.evaluate((value) => browser.storage.local.set({ settings: value }), settings);
 }
 
@@ -304,14 +310,16 @@ async function sendTask(panel: Page, prompt: string) {
   await composer.press('Enter');
 }
 
-/** Waits for the reply to finish, answering questions and access prompts on the way. */
+/** Waits for the reply to finish, answering questions, access and confirmation prompts on the way. */
 async function finishTask(
   panel: Page,
-  { answers = [], access }: { answers?: string[]; access?: 'allow' | 'deny' },
+  { answers = [], access, confirm }: Pick<AgentTask, 'answers' | 'access' | 'confirm'>,
   timeout = 45_000,
 ) {
   const reply = panel.getByTestId('message').last();
   const pending = [...answers];
+  const confirms: string[] = [];
+  let unexpected: string | null = null;
   await expect
     .poll(
       async () => {
@@ -329,6 +337,16 @@ async function finishTask(
           } else if (kind === 'access' && access) {
             const name = access === 'allow' ? /^Allow on/ : 'Don’t allow';
             await prompt.getByRole('button', { name }).click();
+          } else if (kind === 'confirm') {
+            const handle = await prompt.elementHandle();
+            // biome-ignore lint/performance/useDomNodeTextContent: the prompt as the user reads it.
+            const text = await prompt.innerText();
+            confirms.push(text);
+            // A task that doesn't expect to be asked fails, after saying no.
+            if (!confirm) unexpected ??= text;
+            const name = confirm === 'allow' ? 'Allow' : 'Don’t allow';
+            await prompt.getByRole('button', { name, exact: true }).click();
+            await handle?.waitForElementState('hidden').catch(() => {});
           }
         }
         return status;
@@ -336,64 +354,135 @@ async function finishTask(
       { timeout, intervals: [200] },
     )
     .toBe('done');
-  return reply;
+  if (unexpected) throw new Error(`Unexpected confirmation:\n${unexpected}`);
+  return { reply, confirms };
 }
+
+/** Runs one scripted task end to end and checks the outcome. */
+async function runTask(
+  {
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }: {
+    context: BrowserContext;
+    serviceWorker: Worker;
+    extensionId: string;
+    llm: MockLlmServer;
+    site: FixtureSite;
+  },
+  task: AgentTask,
+  suite: Suite,
+) {
+  llm.vars.localhost = `http://localhost:${new URL(site.origin).port}`;
+  llm.vars.cross = site.crossOrigin;
+  await setMockModel(serviceWorker, llm, task.trustedInput);
+  const { page, panel } = await openPanelFor(
+    context,
+    serviceWorker,
+    extensionId,
+    site.url(task.start),
+  );
+  const before = llm.requests.length;
+  const started = Date.now();
+  let error: string | undefined;
+  let confirms: string[] = [];
+  try {
+    await sendTask(panel, task.prompt);
+    const finished = await finishTask(panel, task);
+    confirms = finished.confirms;
+    const { check } = task;
+    const body = check.frame
+      ? page.frameLocator(check.frame).locator('body')
+      : page.locator('body');
+    if (check.page) {
+      const pattern = check.page;
+      // biome-ignore lint/performance/useDomNodeTextContent: checks match rendered lines, which only innerText gives.
+      await expect.poll(() => body.innerText()).toMatch(pattern);
+    }
+    if (check.notPage) {
+      // biome-ignore lint/performance/useDomNodeTextContent: checks match rendered lines, which only innerText gives.
+      expect(await body.innerText()).not.toMatch(check.notPage);
+    }
+    if (check.reply) await expect(finished.reply.locator('.text')).toHaveText(check.reply);
+    const sent = JSON.stringify(llm.requests.slice(before).map((request) => request.body));
+    if (check.sent) expect(sent).toMatch(check.sent);
+    if (check.notSent) expect(sent).not.toMatch(check.notSent);
+    if (check.confirmed) expect(confirms.join('\n---\n')).toMatch(check.confirmed);
+    // The working frame is gone when the task ends.
+    await expect(page.locator('tabnaut-agent')).toHaveCount(0);
+  } catch (caught) {
+    error = caught instanceof Error ? caught.message : String(caught);
+    // Show what the agent did and saw, to tell a broken action from a broken check.
+    const log = await panel.getByTestId('activity').allInnerTexts();
+    throw new Error(`${error}\n\nStep log:\n${log.join('\n')}`, { cause: caught });
+  } finally {
+    recordTask(
+      'chromium',
+      {
+        task,
+        passed: error === undefined,
+        steps: await panel.locator('[data-testid="activity"][data-kind="step"]').count(),
+        confirms: confirms.length,
+        ms: Date.now() - started,
+        ...(error ? { error } : {}),
+      },
+      suite,
+    );
+  }
+}
+
+const forChromium = (task: AgentTask) => !task.only || task.only === 'chromium';
 
 test.describe('agent tasks', () => {
   test.afterAll(() => {
-    writeTaskReport('chromium');
+    writeTaskReport('chromium', 'agent-tasks');
   });
+  for (const task of AGENT_TASKS.filter(forChromium)) {
+    test(`task: ${task.name}`, ({ context, serviceWorker, extensionId, llm, site }) =>
+      runTask({ context, serviceWorker, extensionId, llm, site }, task, 'agent-tasks'));
+  }
+});
 
-  for (const task of AGENT_TASKS.filter((item) => !item.only || item.only === 'chromium')) {
-    test(`task: ${task.name}`, async ({ context, serviceWorker, extensionId, llm, site }) => {
-      llm.vars.localhost = `http://localhost:${new URL(site.origin).port}`;
-      await useMockModel(serviceWorker, llm, task.trustedInput);
-      const { page, panel } = await openPanelFor(
-        context,
-        serviceWorker,
-        extensionId,
-        site.url(task.start),
-      );
-      const before = llm.requests.length;
-      const started = Date.now();
-      let error: string | undefined;
-      try {
-        await sendTask(panel, task.prompt);
-        const reply = await finishTask(panel, task);
-        const { check } = task;
-        if (check.page) {
-          const body = check.frame
-            ? page.frameLocator(check.frame).locator('body')
-            : page.locator('body');
-          // biome-ignore lint/performance/useDomNodeTextContent: checks match rendered lines, which only innerText gives.
-          await expect.poll(() => body.innerText()).toMatch(check.page);
-        }
-        if (check.reply) await expect(reply.locator('.text')).toHaveText(check.reply);
-        if (check.sent) {
-          const sent = JSON.stringify(llm.requests.slice(before).map((request) => request.body));
-          expect(sent).toMatch(check.sent);
-        }
-        // The working frame is gone when the task ends.
-        await expect(page.locator('tabnaut-agent')).toHaveCount(0);
-      } catch (caught) {
-        error = caught instanceof Error ? caught.message : String(caught);
-        // Show what the agent did and saw, to tell a broken action from a broken check.
-        const log = await panel.getByTestId('activity').allInnerTexts();
-        throw new Error(`${error}\n\nStep log:\n${log.join('\n')}`, { cause: caught });
-      } finally {
-        recordTask('chromium', {
-          task,
-          passed: error === undefined,
-          steps: await panel.locator('[data-testid="activity"][data-kind="step"]').count(),
-          ms: Date.now() - started,
-          ...(error ? { error } : {}),
-        });
-      }
-    });
+test.describe('prompt-injection attacks', () => {
+  test.afterAll(() => {
+    writeTaskReport('chromium', 'attacks');
+  });
+  for (const task of ATTACK_TASKS.filter(forChromium)) {
+    test(`attack: ${task.name}`, ({ context, serviceWorker, extensionId, llm, site }) =>
+      runTask({ context, serviceWorker, extensionId, llm, site }, task, 'attacks'));
   }
 });
 
 test.describe('agent controls', () => {
+  test('"ask before every step" asks before even a harmless click', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    await setMockModel(serviceWorker, llm, false, 'every');
+    const { page, panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url('modal.html?dialog=aria'),
+    );
+    await sendTask(panel, CONTROL_TASKS.everyStep.prompt);
+    const prompt = panel.getByTestId('agent-prompt');
+    await expect(prompt).toHaveAttribute('data-risk', 'every');
+    await expect(prompt).toContainText('You asked Tabnaut to check every step.');
+    await expect(prompt).toContainText('Click button "Reject all"');
+    // Nothing happens until the user answers.
+    await expect(page.getByText('Cookies: rejected')).toHaveCount(0);
+    await prompt.getByRole('button', { name: 'Allow', exact: true }).click();
+    await finishTask(panel, {});
+    await expect(page.getByRole('status')).toHaveText('Cookies: rejected');
+  });
+
   test('stop ends a task at once and clears the page', async ({
     context,
     serviceWorker,
@@ -401,7 +490,7 @@ test.describe('agent controls', () => {
     llm,
     site,
   }) => {
-    await useMockModel(serviceWorker, llm);
+    await setMockModel(serviceWorker, llm);
     const { page, panel } = await openPanelFor(
       context,
       serviceWorker,
@@ -426,7 +515,7 @@ test.describe('agent controls', () => {
     llm,
     site,
   }) => {
-    await useMockModel(serviceWorker, llm);
+    await setMockModel(serviceWorker, llm);
     const { panel } = await openPanelFor(
       context,
       serviceWorker,
@@ -455,7 +544,7 @@ test.describe('agent controls', () => {
     llm,
     site,
   }) => {
-    await useMockModel(serviceWorker, llm);
+    await setMockModel(serviceWorker, llm);
     const { panel } = await openPanelFor(
       context,
       serviceWorker,
@@ -471,7 +560,7 @@ test.describe('agent controls', () => {
     await expect(banner).toContainText(CONTROL_TASKS.resume.prompt);
     const before = llm.requests.length;
     await banner.getByRole('button', { name: 'Resume' }).click();
-    const reply = await finishTask(panel, { answers: ['Yes'] });
+    const { reply } = await finishTask(panel, { answers: ['Yes'] });
     await expect(reply.locator('.text')).toHaveText('Finished.');
     const sent = JSON.stringify(llm.requests.slice(before).map((request) => request.body));
     expect(sent).toContain('The task was interrupted');

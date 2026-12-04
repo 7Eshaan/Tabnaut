@@ -92,7 +92,7 @@ test('never types into password fields, and refuses unknown IDs', async ({ page,
   const { act } = await reader(page);
   const refused = await act('textbox "Password"', { type: 'type', text: 'hunter2' });
   expect(refused).toMatchObject({ ok: false, changed: false });
-  expect(refused.message).toContain('never types into password or payment fields');
+  expect(refused.message).toContain('never types into password, payment or one-time-code fields');
   await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
 
   const missing = await page.evaluate(() => window.__tabnaut?.act({ type: 'click', id: 99_999 }));

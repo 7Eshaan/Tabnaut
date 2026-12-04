@@ -1,15 +1,18 @@
 <script lang="ts">
 import type { RunState } from '@/agent/control';
+import type { ConfirmRequest } from '@/safety/policy';
 import Icon from '@/ui/Icon.svelte';
 
 /** Something the running task is waiting on the user for. */
 export type AgentPrompt =
   | { kind: 'access'; host: string; url: string }
-  | { kind: 'question'; question: string };
+  | { kind: 'question'; question: string }
+  | { kind: 'confirm'; request: ConfirmRequest };
 
 /**
  * Controls for a running task (pause, take over, stop) and whatever the task
- * is waiting on: site access, or an answer to a question.
+ * is waiting on: site access, an answer to a question, or the go-ahead for a
+ * risky step.
  */
 let {
   state,
@@ -21,6 +24,7 @@ let {
   onstop,
   onallow,
   ondeny,
+  onconfirm,
 }: {
   state: RunState;
   /** What the agent is doing now, e.g. `Step 3 · Click button "Save"`. */
@@ -33,6 +37,8 @@ let {
   /** Must request the permission synchronously (Firefox needs the click). */
   onallow: () => void;
   ondeny: () => void;
+  /** The user's answer to a confirmation. */
+  onconfirm: (allowed: boolean) => void;
 } = $props();
 
 const label = $derived(
@@ -54,6 +60,34 @@ const label = $derived(
       <div class="actions">
         <button type="button" class="primary" onclick={onallow}>Allow on {prompt.host}</button>
         <button type="button" onclick={ondeny}>Don’t allow</button>
+      </div>
+    </div>
+  {:else if prompt?.kind === 'confirm'}
+    <div
+      class="prompt confirm"
+      role="alertdialog"
+      aria-labelledby="confirm-title"
+      data-testid="agent-prompt"
+      data-kind="confirm"
+      data-risk={prompt.request.kind}
+    >
+      <p id="confirm-title">
+        <Icon name="shield" size={15} />
+        <span><strong>Allow this step?</strong> {prompt.request.reason}</span>
+      </p>
+      <p class="step" data-testid="confirm-step">
+        {prompt.request.step} <span class="site">on {prompt.request.site}</span>
+      </p>
+      {#if prompt.request.details.length}
+        <ul class="details" data-testid="confirm-details">
+          {#each prompt.request.details as line, index (index)}
+            <li>{line}</li>
+          {/each}
+        </ul>
+      {/if}
+      <div class="actions">
+        <button type="button" class="primary" onclick={() => onconfirm(true)}>Allow</button>
+        <button type="button" onclick={() => onconfirm(false)}>Don’t allow</button>
       </div>
     </div>
   {:else if prompt?.kind === 'question'}
@@ -167,6 +201,29 @@ const label = $derived(
 .prompt :global(svg) {
   flex: none;
   margin-top: 2px;
+}
+
+.confirm {
+  background: var(--warn-soft);
+  border: 1px solid var(--warn);
+}
+
+.prompt p.step {
+  margin-top: 6px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.site {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.details {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
 .hint {

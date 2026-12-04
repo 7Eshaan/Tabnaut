@@ -14,6 +14,7 @@ import {
   squash,
   truncate,
 } from './dom';
+import { type BackdropCache, invisibleTextReason } from './hidden';
 import type { ElementRegistry } from './registry';
 import { classify, isControlLike, isFormField, NOTABLE_INPUT_TYPES } from './roles';
 import type {
@@ -70,6 +71,8 @@ interface Walk {
   /** Elements that name a control through aria-labelledby; their text would repeat the name. */
   labels: ReadonlySet<Element>;
   getFrameId?: (frame: Element) => number | undefined;
+  /** Background colours behind elements, for spotting text that matches its background. */
+  backdrops: BackdropCache;
 }
 
 export interface CollectOptions extends SnapshotOptions {
@@ -95,6 +98,7 @@ export function collect(doc: Document, options: CollectOptions): FrameSnapshot {
     ignore: options.ignore ?? new Set(),
     labels: labelTargets(doc),
     getFrameId: options.getFrameId,
+    backdrops: new Map(),
   };
 
   const modal = findModal(doc);
@@ -310,6 +314,9 @@ function visitText(node: Text, walk: Walk, out: Pending[]): void {
   const parent = node.parentElement;
   const style = parent?.ownerDocument.defaultView?.getComputedStyle(parent);
   if (style && style.visibility !== 'visible') return;
+  // Present but unreadable (tiny, transparent, or the background's colour): a
+  // common way to hide instructions meant for AI agents.
+  if (parent && style && invisibleTextReason(parent, style, walk.backdrops)) return;
 
   const range = node.ownerDocument.createRange();
   range.selectNodeContents(node);
@@ -443,15 +450,21 @@ function safeMatches(element: Element, selector: string): boolean {
 }
 
 /** Autofill hints for payment data; values of these fields are never read. */
-const SENSITIVE_AUTOCOMPLETE = /\bcc-(number|csc|exp|exp-month|exp-year)\b/;
+const PAYMENT_AUTOCOMPLETE = /\bcc-(number|csc|exp|exp-month|exp-year)\b/;
+
+/** The kind of secret a field holds, if any: Tabnaut never reads or types these. */
+export function secretKind(element: Element): 'password' | 'payment' | 'one-time-code' | null {
+  if (element.localName !== 'input') return null;
+  const input = element as HTMLInputElement;
+  if (input.type === 'password') return 'password';
+  const autocomplete = input.getAttribute('autocomplete') ?? '';
+  if (PAYMENT_AUTOCOMPLETE.test(autocomplete)) return 'payment';
+  if (/\bone-time-code\b/.test(autocomplete)) return 'one-time-code';
+  return null;
+}
 
 export function isSensitive(element: Element): boolean {
-  if (element.localName !== 'input') return false;
-  const input = element as HTMLInputElement;
-  return (
-    input.type === 'password' ||
-    SENSITIVE_AUTOCOMPLETE.test(input.getAttribute('autocomplete') ?? '')
-  );
+  return secretKind(element) !== null;
 }
 
 function currentValue(element: Element, role: string): string {

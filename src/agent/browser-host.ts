@@ -7,7 +7,17 @@ import type { PageActor } from '@/page/act-page';
 import type { PageReader } from '@/page/read-page';
 import { accessFor, type PageAccess } from '@/page/site-access';
 import { MAX_VISITS } from '@/perception/collect';
+import {
+  type ApprovalMode,
+  assessAction,
+  assessNavigate,
+  type ConfirmRequest,
+  stricter,
+  type Verdict,
+} from '@/safety/policy';
+import { addressData, type Provenance } from '@/safety/provenance';
 import type { RunControl } from './control';
+import { describeStep } from './describe';
 import { wrapPageContent } from './page-content';
 import type { AgentAction, AgentHost, HostResult } from './tools';
 
@@ -28,10 +38,42 @@ export interface BrowserHostOptions {
   requestAccess(access: Extract<PageAccess, { state: 'needs-permission' }>): Promise<boolean>;
   /** Shows the question in the panel and resolves with the user's answer. */
   askUser(question: string): Promise<string>;
+  /** Asks the user to allow a risky step; resolves with whether they did. */
+  confirm(request: ConfirmRequest): Promise<boolean>;
+  /** The user's approval setting, read when each step is checked. */
+  approval(): ApprovalMode;
+  /** Where text came from during this task (user messages are added by the caller). */
+  provenance: Provenance;
 }
 
 export class HostError extends Error {
   override name = 'HostError';
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host || url;
+  } catch {
+    return url;
+  }
+}
+
+function originOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return '';
+  }
+}
+
+/** The tool result when the user says no. */
+function declined(step: string, again = false): HostResult {
+  const said = again ? 'The user already said no to this' : "The user didn't allow this step";
+  return {
+    ok: false,
+    changed: false,
+    text: `${said}: ${step}. Don't try to do the same thing another way. Ask the user how to continue, or call done.`,
+  };
 }
 
 const LINE = /^\s*(?:- )?\[(\d+)\]/;
@@ -110,6 +152,8 @@ export function matchingLines(text: string, query: string): { lines: string[]; t
 export class BrowserHost implements AgentHost {
   readonly #o: BrowserHostOptions;
   readonly #lines = new Map<number, string>();
+  /** Steps the user declined in this task, so the agent can't keep asking. */
+  readonly #declined = new Set<string>();
 
   constructor(options: BrowserHostOptions) {
     this.#o = options;
@@ -151,9 +195,15 @@ export class BrowserHost implements AgentHost {
     await this.#o.actor.working(tabId, control.state === 'running' ? 'working' : 'paused');
   }
 
+  /** Notes what a site showed the agent, to trace data later. */
+  #saw(url: string, text: string): void {
+    this.#o.provenance.addPage(originOf(url), text);
+  }
+
   async #page(): Promise<{ text: string; url: string }> {
     const read = await this.#o.reader.snapshot(this.#o.tabId);
     this.#remember(read.formatted.text);
+    this.#saw(read.page.url, read.formatted.text);
     return { text: wrapPageContent(read.page.url, read.formatted.text), url: read.page.url };
   }
 
@@ -163,6 +213,7 @@ export class BrowserHost implements AgentHost {
       const read = await this.#o.reader.readText(this.#o.tabId);
       const tab = await browser.tabs.get(this.#o.tabId);
       const url = tab.url ?? '';
+      this.#saw(url, read.text);
       return { text: wrapPageContent(url, read.text), url };
     }
     const page = await this.#page();
@@ -175,6 +226,7 @@ export class BrowserHost implements AgentHost {
       maxNodes: EXTRACT_MAX_NODES,
     });
     this.#remember(read.formatted.text);
+    this.#saw(read.page.url, read.formatted.text);
     const { lines, total } = matchingLines(read.formatted.text, query);
     const url = read.page.url;
     if (total === 0) {
@@ -186,8 +238,94 @@ export class BrowserHost implements AgentHost {
     return { text: wrapPageContent(url, `${header}\n${lines.join('\n')}${more}`), url };
   }
 
+  /**
+   * Applies a verdict: goes ahead, refuses, or asks the user. Returns a tool
+   * result when the step must not run, or null when it may.
+   */
+  async #gate(verdict: Verdict, step: string, site: string): Promise<HostResult | null> {
+    if (verdict.decision === 'allow') return null;
+    if (verdict.decision === 'block') {
+      return { ok: false, changed: false, text: `Refused: ${verdict.reason}` };
+    }
+    const key = `${step}@${site}`;
+    if (this.#declined.has(key)) return declined(step, true);
+    const allowed = await this.#o.control.race(
+      this.#o.confirm({
+        step,
+        site,
+        kind: verdict.kind ?? 'submit',
+        reason: verdict.reason,
+        details: verdict.details,
+      }),
+    );
+    if (!allowed) {
+      this.#declined.add(key);
+      return declined(step);
+    }
+    return null;
+  }
+
+  /** Whether Tabnaut may use `origin` (the frame an element is in, which may differ from the tab's). */
+  async #mayUse(origin: string): Promise<boolean> {
+    let parsed: URL;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      return true; // about:blank and sandboxed frames belong to their parent.
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return true;
+    return browser.permissions
+      .contains({ origins: [`${parsed.protocol}//${parsed.hostname}/*`] })
+      .catch(() => false);
+  }
+
+  /** Checks a page action against the policy (and the user) before it runs. */
+  async #check(action: AgentAction): Promise<HostResult | null> {
+    const { tabId, actor } = this.#o;
+    const facts = await actor.facts(tabId, action);
+    if (!facts) {
+      // Without facts the step can't be checked, so it doesn't run.
+      return {
+        ok: false,
+        changed: false,
+        text: 'The page changed since it was read, or that element is gone. Read the page again.',
+      };
+    }
+    if (!(await this.#mayUse(facts.origin))) {
+      return {
+        ok: false,
+        changed: false,
+        text: `Tabnaut isn't allowed on ${hostOf(facts.origin)}, which this part of the page comes from.`,
+      };
+    }
+    let verdict = assessAction(action, facts, { approval: this.#o.approval() });
+    if (action.type === 'type') {
+      const data = this.#o.provenance.check(action.text, facts.origin, {
+        personal: Boolean(facts.field?.personal),
+      });
+      if (data) verdict = stricter(verdict, data);
+    }
+    const step = describeStep(action.type, action as Record<string, unknown>, (id) =>
+      this.lineFor(id),
+    );
+    const urlBefore = (await browser.tabs.get(tabId)).url;
+    const gate = await this.#gate(verdict, step, hostOf(facts.origin));
+    if (gate) return gate;
+    if (verdict.decision === 'confirm' && (await browser.tabs.get(tabId)).url !== urlBefore) {
+      // What the user approved is no longer on screen.
+      return {
+        ok: false,
+        changed: false,
+        text: 'The page changed while waiting for the user. Read it again.',
+      };
+    }
+    return null;
+  }
+
   async act(action: AgentAction): Promise<HostResult> {
     await this.#ensureAccess();
+    const refused = await this.#check(action);
+    if (refused) return refused;
     const outcome = await this.#o.actor.act(this.#o.tabId, action);
     // A new page may be on a site Tabnaut hasn't been allowed on yet.
     if (outcome.navigated) await this.#ensureAccess();
@@ -201,15 +339,14 @@ export class BrowserHost implements AgentHost {
   }
 
   async navigate(url: string): Promise<HostResult> {
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      return { ok: false, text: `"${url}" isn't a valid web address.` };
-    }
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      return { ok: false, text: 'Only http and https addresses can be opened.' };
-    }
+    let verdict = assessNavigate(url, { approval: this.#o.approval() });
+    if (verdict.decision === 'block') return { ok: false, text: `Refused: ${verdict.reason}` };
+    const parsed = new URL(url);
+    // Data from one site carried to another in the address (a common way to leak it).
+    const data = this.#o.provenance.check(addressData(parsed.href), parsed.origin);
+    if (data) verdict = stricter(verdict, data);
+    const gate = await this.#gate(verdict, `Open ${parsed.host}`, parsed.host);
+    if (gate) return gate;
     await this.#o.control.race(this.#o.actor.navigate(this.#o.tabId, parsed.href));
     await this.#ensureAccess();
     const page = await this.#page();
@@ -217,6 +354,20 @@ export class BrowserHost implements AgentHost {
   }
 
   async back(): Promise<HostResult> {
+    if (this.#o.approval() === 'every') {
+      const tab = await browser.tabs.get(this.#o.tabId);
+      const gate = await this.#gate(
+        {
+          decision: 'confirm',
+          kind: 'every',
+          reason: 'You asked Tabnaut to check every step.',
+          details: [],
+        },
+        'Go back',
+        hostOf(tab.url ?? ''),
+      );
+      if (gate) return gate;
+    }
     const moved = await this.#o.control.race(this.#o.actor.back(this.#o.tabId));
     await this.#ensureAccess();
     const page = await this.#page();
@@ -268,8 +419,11 @@ export class BrowserHost implements AgentHost {
     return { ok: met, changed: met, url: page.url, text: `${message}\n\n${page.text}` };
   }
 
-  askUser(question: string): Promise<string> {
-    return this.#o.control.race(this.#o.askUser(question));
+  async askUser(question: string): Promise<string> {
+    const answer = await this.#o.control.race(this.#o.askUser(question));
+    // The user's own words may go anywhere.
+    this.#o.provenance.addUser(answer);
+    return answer;
   }
 
   /** Hides the working frame when the task ends. */

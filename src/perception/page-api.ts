@@ -6,13 +6,14 @@
 import { ChangeWatch, performAction, pointFor } from './act';
 import { AgentOverlay } from './agent-overlay';
 import { collect } from './collect';
+import { actionFacts } from './facts';
 import { LabelOverlay } from './overlay';
 import { readable } from './readable';
 import { ElementRegistry } from './registry';
 import type { PerceptionApi } from './types';
 
 /** Bump when the API changes, so a reloaded extension replaces an old copy. */
-export const API_VERSION = 2;
+export const API_VERSION = 3;
 
 function randomKey(): string {
   // crypto.randomUUID needs a secure context; plain-http pages don't have one.
@@ -69,6 +70,7 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
     showLabels: (labels) => overlay.show(labels),
     hideLabels: () => overlay.hide(),
     act: (action) => performAction({ doc, registry }, action),
+    facts: (action) => actionFacts({ doc, registry }, action),
     point: (id) => pointFor({ doc, registry }, id),
     focus(id) {
       const element = registry.resolve(id) as HTMLElement | undefined;

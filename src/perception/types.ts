@@ -141,6 +141,40 @@ export interface TargetPoint {
 }
 
 /** The API the perception script installs in its isolated world. */
+/** The field an action types into. */
+export interface FieldFacts {
+  /** A secret Tabnaut never types (or reads). */
+  secret: 'password' | 'payment' | 'one-time-code' | null;
+  /** The kind of personal detail the field asks for, from its autocomplete token or type. */
+  personal?: string;
+}
+
+/** What submitting a form would send, and where. */
+export interface FormFacts {
+  /** The URL the form submits to (absolute). */
+  action: string;
+  method: string;
+  /** A search or filter form, which sends nothing personal. */
+  search: boolean;
+  /** Names of the filled-in fields the submission would send. */
+  fields: string[];
+  /** A filled password field is among them. */
+  password: boolean;
+}
+
+/** What an action would do, read from the page's markup (for the safety policy). */
+export interface ActionFacts {
+  /** The origin of the frame the element is in. */
+  origin: string;
+  /** The element, as in messages: `button "Place order"`. */
+  target?: string;
+  field?: FieldFacts;
+  /** The action would submit a form. */
+  submit?: FormFacts;
+  /** The action would follow a link. */
+  link?: { href: string; download: boolean };
+}
+
 export interface PerceptionApi {
   version: number;
   /** Random per document; IDs from another document are refused. */
@@ -152,6 +186,8 @@ export interface PerceptionApi {
   hideLabels(): void;
   /** Performs an action, waits for the page to settle and reports what changed. */
   act(action: PageAction): Promise<ActionResult>;
+  /** What `action` would do (form submission, link, field kind), or null if its element is gone. */
+  facts(action: PageAction): ActionFacts | null;
   /** Scrolls the element into view and returns where to click it, or null if it's gone. */
   point(id: number): TargetPoint | null;
   /** Scrolls to and focuses the element, so real key presses reach it. */

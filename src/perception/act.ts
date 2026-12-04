@@ -293,7 +293,7 @@ function isDisabled(element: Element): boolean {
 }
 
 /** The text field an action should type into: the element, its label's control, or one inside it. */
-function editableIn(element: Element): Editable | HTMLElement | null {
+export function editableIn(element: Element): Editable | HTMLElement | null {
   const editable = (candidate: Element | null | undefined) => {
     if (!candidate) return null;
     if (candidate.localName === 'textarea') return candidate as HTMLTextAreaElement;
@@ -610,7 +610,7 @@ export async function performAction(
         }
         if (isSensitive(field)) {
           return fail(
-            'Tabnaut never types into password or payment fields. Ask the user to fill this one in.',
+            'Tabnaut never types into password, payment or one-time-code fields. Ask the user to fill this one in.',
           );
         }
         if (isDisabled(field) || (field as HTMLInputElement).readOnly) {

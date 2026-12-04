@@ -76,6 +76,14 @@ async function setTrustedInput(event: Event) {
   draft.agent.trustedInput = enabled;
 }
 
+async function setApproval(event: Event) {
+  const value = (event.currentTarget as HTMLInputElement).value === 'every' ? 'every' : 'risky';
+  const settings = await loadSettings();
+  settings.agent.approval = value;
+  await saveSettings(settings);
+  draft.agent.approval = value;
+}
+
 async function loadModels() {
   const baseURL = normaliseBaseURL(config.baseURL || info.defaultBaseURL);
   if (!baseURL) {
@@ -270,9 +278,37 @@ async function testConnection() {
       {/if}
     </form>
 
-    {#if canUseTrustedInput}
-      <section class="agent" data-testid="agent-settings">
-        <h2>Agent</h2>
+    <section class="agent" data-testid="agent-settings">
+      <h2>Agent</h2>
+      <fieldset class="approval">
+        <legend>Ask before</legend>
+        <label>
+          <input
+            type="radio"
+            name="approval"
+            value="risky"
+            checked={draft.agent.approval === 'risky'}
+            onchange={setApproval}
+          >
+          Risky steps (recommended)
+        </label>
+        <p class="muted small">
+          Submitting forms, buying, sending or posting, deleting, downloading, and passing
+          information from one site to another.
+        </p>
+        <label>
+          <input
+            type="radio"
+            name="approval"
+            value="every"
+            checked={draft.agent.approval === 'every'}
+            onchange={setApproval}
+          >
+          Every step
+        </label>
+        <p class="muted small">Tabnaut waits for your OK before each click, keystroke and page.</p>
+      </fieldset>
+      {#if canUseTrustedInput}
         <label class="toggle">
           <input type="checkbox" checked={draft.agent.trustedInput} onchange={setTrustedInput}>
           Use trusted input (Chrome)
@@ -282,8 +318,8 @@ async function testConnection() {
           Helps on sites that ignore script events. Chrome shows a "started debugging this browser"
           bar while Tabnaut works.
         </p>
-      </section>
-    {/if}
+      {/if}
+    </section>
 
     <aside class="privacy">
       <h2>Privacy</h2>
@@ -326,6 +362,23 @@ h2 {
 
 .agent {
   margin-top: 28px;
+}
+
+.approval {
+  margin: 0 0 16px;
+  padding: 0;
+  border: 0;
+}
+
+.approval legend {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.approval label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
 }
 
 .toggle {

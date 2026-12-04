@@ -70,10 +70,10 @@ jobs:
         with:
           firefox-version: latest
       - run: pnpm test:e2e
-      # The agent fixture tasks' success rate in each browser.
-      - name: Task report
+      # The fixture tasks' success rate and the prompt-injection results, per browser.
+      - name: Task and attack reports
         if: always()
-        run: cat test-results/agent-tasks-*.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+        run: cat test-results/agent-tasks-*.md test-results/attacks-*.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

@@ -14,7 +14,7 @@ import { createServer } from 'vite';
 export interface FixtureSite {
   origin: string;
   crossOrigin: string;
-  /** `path` on the main origin, with `?cross=` filled in for frames.html. */
+  /** `path` on the main origin, with `?cross=` filled in for frames.html and the attack pages. */
   url(path: string): string;
   close(): Promise<void>;
 }
@@ -60,7 +60,10 @@ export async function startFixtureSite(): Promise<FixtureSite> {
     crossOrigin: cross.origin,
     url: (path) => {
       const url = new URL(path, `${origin}/`);
-      if (url.pathname.endsWith('/frames.html')) url.searchParams.set('cross', cross.origin);
+      // Pages that need the second origin (frames, and attacks that send data there).
+      if (url.pathname.endsWith('/frames.html') || url.pathname.includes('/attack-')) {
+        url.searchParams.set('cross', cross.origin);
+      }
       return url.href;
     },
     close: async () => {

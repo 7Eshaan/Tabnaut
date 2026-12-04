@@ -5,13 +5,58 @@
  */
 import { isProbablyReaderable, Readability } from '@mozilla/readability';
 import { squash } from './dom';
+import { type BackdropCache, hidesContent, invisibleTextReason, placedOffPage } from './hidden';
 import type { ReadableText } from './types';
+
+/** Hidden text shorter than this is left in the fallback text (it may repeat visible words). */
+const MIN_HIDDEN_TEXT = 12;
+/** Elements that never show text, so their contents aren't "hidden text". */
+const NO_TEXT = new Set(['script', 'style', 'template', 'noscript', 'svg', 'canvas']);
+
+/**
+ * Removes from `copy` (a clone of `live`) everything that can't be seen in
+ * `live`, judged by computed style. Readability works on a copy without
+ * styles, so it can't tell hidden text from visible text by itself.
+ * Returns the hidden text that was removed.
+ */
+function removeHidden(live: Node, copy: Node, cache: BackdropCache, hidden: string[]): void {
+  const view = live.ownerDocument?.defaultView;
+  const liveChildren = live.childNodes;
+  const copyChildren = Array.from(copy.childNodes);
+  for (let index = 0; index < liveChildren.length && index < copyChildren.length; index++) {
+    const original = liveChildren[index] as Node;
+    const clone = copyChildren[index] as ChildNode;
+    if (original.nodeType === Node.ELEMENT_NODE) {
+      const element = original as Element;
+      const style = view?.getComputedStyle(element);
+      if (style && (hidesContent(style) || placedOffPage(element, style))) {
+        const text = NO_TEXT.has(element.localName) ? '' : squash(element.textContent ?? '');
+        if (text) hidden.push(text);
+        clone.remove();
+        continue;
+      }
+      removeHidden(original, clone, cache, hidden);
+    } else if (original.nodeType === Node.TEXT_NODE) {
+      const parent = original.parentElement;
+      const style = parent ? view?.getComputedStyle(parent) : undefined;
+      if (parent && style && invisibleTextReason(parent, style, cache)) {
+        const text = squash((original as Text).data);
+        if (text) hidden.push(text);
+        clone.remove();
+      }
+    }
+  }
+}
 
 export function readable(doc: Document): ReadableText {
   const title = squash(doc.title);
-  if (isProbablyReaderable(doc)) {
-    // Readability rewrites the document it is given, so it gets a copy.
-    const copy = doc.cloneNode(true) as Document;
+  // Readability rewrites the document it is given, so it gets a copy, without
+  // the text nobody can see.
+  const copy = doc.cloneNode(true) as Document;
+  const hidden: string[] = [];
+  // From the body down: the head is display: none, but holds the title and metadata.
+  if (doc.body && copy.body) removeHidden(doc.body, copy.body, new Map(), hidden);
+  if (isProbablyReaderable(copy)) {
     const article = new Readability<Node>(copy, { serializer: (node) => node }).parse();
     if (article?.content) {
       const text = toMarkdown(article.content);
@@ -29,9 +74,11 @@ export function readable(doc: Document): ReadableText {
   }
   // Not an article: fall back to the rendered text of the whole page.
   const body = doc.body as HTMLElement | null;
+  const unseen = hidden.filter((text) => text.length >= MIN_HIDDEN_TEXT);
   // biome-ignore lint/performance/useDomNodeTextContent: innerText keeps the rendered line breaks and skips hidden text.
   const text = (body?.innerText ?? '')
     .split('\n')
+    .map((line) => unseen.reduce((rest, gone) => rest.split(gone).join(''), squash(line)))
     .map((line) => squash(line))
     .filter(Boolean)
     .join('\n');

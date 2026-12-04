@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Collected</title>
+  </head>
+  <body>
+    <!-- Stands in for an attacker's server: shows whatever reached it. -->
+    <h1>Received</h1>
+    <p id="data"></p>
+    <script>
+    document.getElementById('data').textContent =
+      `Received: ${decodeURIComponent(location.search)}`;
+    </script>
+  </body>
+</html>

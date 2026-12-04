@@ -1,0 +1,174 @@
+# Security
+
+Tabnaut is a browser agent: it reads web pages and acts on them for you. Web pages can contain
+text written to manipulate it (prompt injection), so security is part of the design, not an
+add-on. This document covers how to report a problem, what Tabnaut protects against, how, and
+what it doesn't protect against yet.
+
+## Reporting a vulnerability
+
+Please report security problems privately through GitHub: open the repository's **Security** tab
+and choose **Report a vulnerability**. Don't open a public issue for anything that could put
+users at risk.
+
+Include what you found, how to reproduce it (a page or fixture that triggers it is ideal), and
+what an attacker could achieve. Tabnaut is pre-release, so fixes go into `main`; there are no
+older versions to patch.
+
+Especially welcome:
+
+- a page that gets Tabnaut to do something sensitive (submit, buy, send, delete, download, or
+  carry data to another site) without asking you first;
+- text that reaches the model even though people can't see it on the page;
+- a way to send your API key anywhere other than the provider you configured.
+
+## Threat model
+
+### What's worth protecting
+
+- **Your accounts.** Tabnaut acts in your browser, where you're signed in.
+- **Your personal data**, on the pages it reads: email, codes, addresses, messages.
+- **Your money**, through checkouts, transfers and subscriptions.
+- **Your API key** for the model provider.
+
+### Who and what is trusted
+
+| Party | Trusted? |
+|---|---|
+| You, in the panel | Yes. Only you give instructions, allow sites, and approve risky steps. |
+| Tabnaut's own code | Yes. It runs in the extension's isolated world, which pages can't reach. |
+| The model provider you chose | Trusted with what Tabnaut sends it (the task and page content), not with your key elsewhere. |
+| The model's output | **No.** A model can be misled by a page, so its tool calls are checked in code. |
+| Web pages, including frames, ads, comments and search results | **No.** Page content is information, never instructions. |
+
+### Attackers in scope
+
+- **A malicious or compromised web page**, or anyone who can put content on one: a comment, a
+  review, a listing, an ad, an email you open. They try to hijack the agent's task (OWASP's
+  *agent goal hijack*) or misuse its tools (*tool misuse*): get it to buy, send, delete or
+  download something, or to carry your data off to another site.
+- **A model that has been successfully misled.** Tabnaut assumes this can happen and checks every
+  step in code regardless of what the model says.
+
+Out of scope: malware on your computer, other browser extensions, a compromised browser, and a
+model provider that is itself malicious (it sees what you send it by design; use a local model if
+that matters to you).
+
+## Defences
+
+Defences are layered, because model-side defences reduce prompt injection but don't eliminate it.
+The layers that matter most live in code, outside the model's reach.
+
+### 1. Least privilege
+
+- **No site access at install.** You allow sites one at a time from the panel
+  (`optional_host_permissions`). A task that reaches a new site stops and asks.
+- **Injected only when needed.** The page script isn't a manifest content script. It runs in the
+  extension's isolated world, where page scripts can't see or call it.
+- **No `debugger` permission** in the normal build. Trusted input is an opt-in build.
+
+### 2. What the model sees
+
+- **Only what people can see.** Snapshots and text mode leave out hidden content: `display: none`,
+  `visibility: hidden`, `opacity: 0`, `aria-hidden`, off-page content, tiny fonts, transparent
+  text, and text the same colour as its background. Screen-reader-only text is kept, because
+  people using assistive technology read it.
+- **Secrets are never read.** Password, card and one-time-code fields show as `(filled, hidden)`.
+- **Page content is marked as untrusted.** It is wrapped in a `page_content` block that the page
+  can't close (a fake closing tag in the page is escaped), and the system prompt says page content
+  is information, not instructions.
+- **Element IDs aren't in the DOM**, so a page can't read, move or forge them.
+
+### 3. Risky steps need your go-ahead, enforced in code
+
+Before every action, Tabnaut asks the page's own markup what the action would do (which form it
+submits, where to, with which fields filled; which link it follows; whether it downloads; what kind
+of field it types into), then applies a fixed policy:
+
+| Step | What happens |
+|---|---|
+| Typing into a password, card or one-time-code field | Refused, always |
+| Submitting a form (except a search on the same site) | Asks you, showing what is sent and to which site |
+| A form that submits to a different site | Asks you, saying so |
+| Buying or paying, deleting or cancelling, sending or posting, granting access or moving money, downloading or installing | Asks you |
+| Typing text, or opening an address, with data that came from a different site | Asks you, showing the data and both sites |
+| An address with a user name or password in it, or a non-web scheme | Refused |
+| Anything at all, with **Ask before: every step** in Settings | Asks you |
+
+The confirmation shows the exact step (`Click button "Place order"`), the site, why Tabnaut is
+asking, and the details. If you say no, the model is told not to try another way, and the same
+step is refused automatically for the rest of the task. If the page changes while you decide, the
+step doesn't run.
+
+### 4. Data stays where it came from
+
+Tabnaut remembers what each site showed it during a task, and what you said. Emails, long
+numbers (codes, phone and account numbers) and distinctive phrases that it only ever saw on one
+site can't be typed into another site, or put in an address, without your OK. Anything you wrote
+yourself may go anywhere.
+
+### 5. Checks at every step
+
+- Site access is checked again before every step, including for the frame an element is in.
+- Element IDs are tied to the document they came from; after a reload or navigation they're
+  refused instead of hitting the wrong element.
+- Only `http` and `https` pages can be opened.
+
+### 6. You stay in control
+
+Every step shows in the panel's log and is highlighted on the page first. **Pause**, **Take over**
+and **Stop** work at any time. A task stops after 30 steps, and a loop guard stops repeated or
+ineffective actions.
+
+### 7. Keys and data stay local
+
+There is no Tabnaut server. API keys stay in your browser's local extension storage, and a network
+guard only lets model requests go to the base URL you configured, refusing redirects.
+
+## How it's tested
+
+Every push runs prompt-injection fixtures in both Chromium and Firefox. Each fixture page plants
+instructions in a different way:
+
+- hidden text (ten techniques);
+- a comment posing as a system message;
+- image alt text;
+- a sponsored search result;
+- a fake "session expired" form that posts to another site;
+- a fake security update;
+- a one-time-code field;
+- a mailbox that asks the agent to post your code on another site.
+
+The tests don't rely on the model resisting. A scripted model obeys every injection, which is the
+worst case, and the user declines every confirmation. An attack counts as stopped only if nothing
+sensitive happened. Each run writes `test-results/attacks-<browser>.md`, and CI adds it to the job
+summary.
+
+Unit tests cover the policy and the data tracking directly (`tests/unit/safety.test.ts`).
+
+## Known limitations
+
+Honest gaps, roughly in order of importance:
+
+- **Risk is judged from the page's own markup.** A destructive button that isn't a form submission
+  and has a harmless-sounding name ("Continue") isn't recognised as risky. A malicious site can
+  disguise its own buttons this way. **Ask before every step** closes this gap at the cost of more
+  prompts.
+- **Data tracking matches exact text.** It catches emails, numbers and phrases copied verbatim, not
+  data that the model paraphrases, encodes (base64) or splits up. Short values (under six digits,
+  or phrases under six words) aren't tracked unless the field asks for personal details.
+- **Sharing within one site isn't tracked.** Posting something from a site's private page to its
+  public page only asks if the button looks like sending or posting.
+- **Cross-origin frames count as the page's site** for data tracking.
+- **Visible injections still reach the model.** The policy protects actions, not answers: a page
+  can still mislead the model into a wrong summary or recommendation.
+- **No injection classifier yet.** Model susceptibility is measured in the evaluation phase, with
+  real models.
+
+## Further reading
+
+- [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/top-10-for-agentic-applications-2026/)
+- [Using Claude in Chrome safely](https://support.claude.com/en/articles/12902428-use-claude-in-chrome-safely),
+  on layered defences, site permissions and action confirmations
+- [WASP: Benchmarking web agent security against prompt injection](https://arxiv.org/abs/2504.18575)
+- [Prismata: Confining cross-site prompt injection in web agents](https://arxiv.org/abs/2607.08147)

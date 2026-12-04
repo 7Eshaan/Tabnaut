@@ -4,7 +4,7 @@
  * action makes the tab load a new page.
  */
 import { parseKeyChord } from '@/perception/keys';
-import type { ActionResult, PageAction, TargetPoint } from '@/perception/types';
+import type { ActionFacts, ActionResult, PageAction, TargetPoint } from '@/perception/types';
 import { type PageReader, toReadError } from './read-page';
 import type { TrustedInput } from './trusted-input';
 
@@ -174,6 +174,32 @@ export class PageActor {
       throw toReadError(error);
     } finally {
       navigation.stop();
+    }
+  }
+
+  /**
+   * What `action` (with a page-wide ID) would do, read from the page: for the
+   * safety policy. Null when the element is gone or the page has changed.
+   */
+  async facts(tabId: number, action: PageAction): Promise<ActionFacts | null> {
+    const ref = action.id === undefined ? undefined : this.#reader.resolve(tabId, action.id);
+    if (action.id !== undefined && !ref) return null;
+    const frameId = ref?.frameId ?? 0;
+    const local: PageAction = ref ? { ...action, id: ref.localId } : action;
+    try {
+      await this.#reader.inject(tabId, [frameId]);
+      const [first] = await browser.scripting.executeScript({
+        target: { tabId, frameIds: [frameId] },
+        func: (key: string | null, act: PageAction) => {
+          const api = globalThis.__tabnaut;
+          if (!api || (key !== null && api.documentKey !== key)) return null;
+          return api.facts(act);
+        },
+        args: [ref?.documentKey ?? null, local],
+      });
+      return (first?.result as ActionFacts | null | undefined) ?? null;
+    } catch {
+      return null;
     }
   }
 
