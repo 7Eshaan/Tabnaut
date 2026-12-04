@@ -1,0 +1,50 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# WXT / build output
+.output/
+.wxt/
+dist/
+web-ext-artifacts/
+*.zip
+*.xpi
+*.crx
+stats.html
+
+# Test & coverage output
+coverage/
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+eval/results/
+
+# Browser profiles used for dev runs
+.chrome-profile/
+.firefox-profile/
+
+# Environment & secrets (API keys must never be committed)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Caches
+.cache/
+.eslintcache
+*.tsbuildinfo
+
+# Editors & OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

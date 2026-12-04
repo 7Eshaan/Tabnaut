@@ -1,0 +1,431 @@
+<script lang="ts">
+import { onMount } from 'svelte';
+import icon from '@/assets/icon.svg';
+import { type CheckResult, checkText, checkTools } from '@/llm/connection-test';
+import { createModel } from '@/llm/create-model';
+import { describeError } from '@/llm/errors';
+import { listModels } from '@/llm/list-models';
+import {
+  defaultSettings,
+  normaliseBaseURL,
+  PROVIDER_IDS,
+  PROVIDERS,
+  type ProviderId,
+  RESOLVE_MESSAGES,
+  resolveProvider,
+  type Settings,
+} from '@/shared/providers';
+import { loadSettings, saveSettings } from '@/shared/settings-store';
+import Icon from '@/ui/Icon.svelte';
+
+type CheckState =
+  | { state: 'idle' }
+  | { state: 'running' }
+  | { state: 'done'; text: CheckResult; tools?: CheckResult }
+  | { state: 'error'; message: string };
+
+let draft = $state<Settings>(defaultSettings());
+let selected = $state<ProviderId>('anthropic');
+let loaded = $state(false);
+let showKey = $state(false);
+let saveMessage = $state('');
+let models = $state<string[]>([]);
+let modelsMessage = $state('');
+let loadingModels = $state(false);
+let check = $state<CheckState>({ state: 'idle' });
+
+const info = $derived(PROVIDERS[selected]);
+const config = $derived(draft.providers[selected]);
+const modelOptions = $derived([...new Set([...info.suggestedModels, ...models])]);
+
+onMount(async () => {
+  draft = await loadSettings();
+  selected = draft.activeProvider ?? 'anthropic';
+  loaded = true;
+});
+
+function choose(id: ProviderId) {
+  selected = id;
+  showKey = false;
+  models = [];
+  modelsMessage = '';
+  check = { state: 'idle' };
+  saveMessage = '';
+}
+
+async function save(event: SubmitEvent) {
+  event.preventDefault();
+  const settings = $state.snapshot(draft);
+  settings.activeProvider = selected;
+  const result = resolveProvider(settings);
+  await saveSettings(settings);
+  draft = settings;
+  saveMessage = result.ok
+    ? `Saved. Tabnaut will use ${info.label} · ${result.provider.model}.`
+    : `Saved, but not ready yet: ${RESOLVE_MESSAGES[result.reason]}`;
+}
+
+async function loadModels() {
+  const baseURL = normaliseBaseURL(config.baseURL || info.defaultBaseURL);
+  if (!baseURL) {
+    modelsMessage = RESOLVE_MESSAGES['bad-base-url'];
+    return;
+  }
+  loadingModels = true;
+  modelsMessage = '';
+  try {
+    models = await listModels({ id: selected, apiKey: config.apiKey.trim(), baseURL });
+    modelsMessage = models.length
+      ? `${models.length} models available. Start typing to filter.`
+      : 'The provider returned no models.';
+  } catch (error) {
+    modelsMessage = describeError(error, { id: selected, baseURL });
+  } finally {
+    loadingModels = false;
+  }
+}
+
+async function testConnection() {
+  const result = resolveProvider($state.snapshot(draft), selected);
+  if (!result.ok) {
+    check = { state: 'error', message: RESOLVE_MESSAGES[result.reason] };
+    return;
+  }
+  check = { state: 'running' };
+  try {
+    const model = await createModel(result.provider);
+    const text = await checkText(model);
+    check = { state: 'done', text };
+    const tools = await checkTools(model);
+    check = { state: 'done', text, tools };
+  } catch (error) {
+    check = { state: 'error', message: describeError(error, result.provider) };
+  }
+}
+</script>
+
+<main class="page">
+  <header class="title">
+    <img src={icon} alt="" width="40" height="40">
+    <div>
+      <h1>Tabnaut settings</h1>
+      <p class="muted">Choose the model Tabnaut uses. You bring your own key.</p>
+    </div>
+  </header>
+
+  {#if loaded}
+    <form onsubmit={save}>
+      <fieldset class="providers">
+        <legend>Model provider</legend>
+        {#each PROVIDER_IDS as id (id)}
+          <label class="provider" class:selected={selected === id}>
+            <input
+              type="radio"
+              name="provider"
+              value={id}
+              checked={selected === id}
+              onchange={() => choose(id)}
+            >
+            <span class="provider-name">{PROVIDERS[id].label}</span>
+            <span class="muted small">{PROVIDERS[id].blurb}</span>
+          </label>
+        {/each}
+      </fieldset>
+
+      <section class="fields">
+        <div class="field">
+          <label for="api-key">
+            API key
+            {#if !info.keyRequired}
+              <span class="muted">(optional)</span>
+            {/if}
+          </label>
+          <div class="with-button">
+            <input
+              id="api-key"
+              type={showKey ? 'text' : 'password'}
+              autocomplete="off"
+              spellcheck="false"
+              placeholder={info.keyPlaceholder}
+              bind:value={draft.providers[selected].apiKey}
+            >
+            <button
+              type="button"
+              class="icon"
+              aria-label={showKey ? 'Hide key' : 'Show key'}
+              onclick={() => (showKey = !showKey)}
+            >
+              <Icon name={showKey ? 'eye-off' : 'eye'} />
+            </button>
+          </div>
+          {#if info.keyUrl}
+            <p class="hint">
+              <a href={info.keyUrl} target="_blank" rel="noreferrer">Get a {info.label} API key</a>
+            </p>
+          {/if}
+        </div>
+
+        <div class="field">
+          <label for="base-url">Base URL</label>
+          <input
+            id="base-url"
+            type="url"
+            spellcheck="false"
+            placeholder={info.defaultBaseURL}
+            bind:value={draft.providers[selected].baseURL}
+          >
+          <p class="hint">
+            {#if selected === 'openai-compatible'}
+              Ollama: <code>http://localhost:11434/v1</code> · LM Studio:
+              <code>http://localhost:1234/v1</code> · OpenRouter:
+              <code>https://openrouter.ai/api/v1</code>
+            {:else}
+              Leave empty to use {info.defaultBaseURL}.
+            {/if}
+          </p>
+        </div>
+
+        <div class="field">
+          <label for="model">Model</label>
+          <div class="with-button">
+            <input
+              id="model"
+              type="text"
+              list="model-options"
+              spellcheck="false"
+              placeholder={info.suggestedModels[0] ?? 'Load the list or type a model ID'}
+              bind:value={draft.providers[selected].model}
+            >
+            <datalist id="model-options">
+              {#each modelOptions as option (option)}
+                <option value={option}></option>
+              {/each}
+            </datalist>
+            <button type="button" onclick={loadModels} disabled={loadingModels}>
+              {loadingModels ? 'Loading…' : 'Load models'}
+            </button>
+          </div>
+          {#if modelsMessage}
+            <p class="hint" role="status">{modelsMessage}</p>
+          {/if}
+        </div>
+      </section>
+
+      {#if selected === 'openai-compatible'}
+        <aside class="note">
+          <strong>Running a local model?</strong> Your server must accept requests from the
+          extension. For Ollama, start it with
+          <code>OLLAMA_ORIGINS="chrome-extension://*,moz-extension://*"</code>. In LM Studio, turn
+          on CORS in the server settings. Local models need tool-calling support to work as an agent
+          later.
+        </aside>
+      {/if}
+
+      <div class="actions">
+        <button type="submit" class="primary">Save</button>
+        <button type="button" onclick={testConnection} disabled={check.state === 'running'}>
+          {check.state === 'running' ? 'Testing…' : 'Test connection'}
+        </button>
+      </div>
+      {#if saveMessage}
+        <p class="saved" role="status" data-testid="save-message">{saveMessage}</p>
+      {/if}
+
+      {#if check.state !== 'idle'}
+        <section class="checks" aria-live="polite" data-testid="checks">
+          <h2>Connection test</h2>
+          {#if check.state === 'running'}
+            <p class="muted">Sending two small requests to {info.label}…</p>
+          {:else if check.state === 'error'}
+            <p class="bad" data-testid="check-error">
+              <Icon name="cross" size={16} />
+              {check.message}
+            </p>
+          {:else}
+            <p class={check.text.ok ? 'good' : 'bad'} data-testid="check-text">
+              <Icon name={check.text.ok ? 'check' : 'cross'} size={16} />
+              Reply: {check.text.detail}
+            </p>
+            {#if check.tools}
+              <p class={check.tools.ok ? 'good' : 'bad'} data-testid="check-tools">
+                <Icon name={check.tools.ok ? 'check' : 'cross'} size={16} />
+                Tool calling: {check.tools.detail}
+              </p>
+            {:else}
+              <p class="muted">Checking tool calling…</p>
+            {/if}
+          {/if}
+        </section>
+      {/if}
+    </form>
+
+    <aside class="privacy">
+      <h2>Privacy</h2>
+      <p>
+        Your key is stored only in this browser's local extension storage. It is never synced and is
+        sent only to the provider above. Tabnaut has no server and collects no analytics. The test
+        above costs a few tokens.
+      </p>
+    </aside>
+  {/if}
+</main>
+
+<style>
+.page {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 32px 20px 48px;
+}
+
+.title {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin-bottom: 24px;
+}
+
+.title img {
+  border-radius: 10px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 22px;
+}
+
+h2 {
+  font-size: 15px;
+  margin: 0 0 8px;
+}
+
+.title p {
+  margin: 2px 0 0;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 12.5px;
+}
+
+fieldset.providers {
+  border: 0;
+  padding: 0;
+  margin: 0 0 20px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+legend {
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+.provider {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 10px;
+  row-gap: 2px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+  background: var(--surface);
+}
+
+.provider.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.provider input {
+  grid-row: span 2;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.provider-name {
+  font-weight: 600;
+}
+
+.fields {
+  display: grid;
+  gap: 16px;
+}
+
+.field label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.with-button {
+  display: flex;
+  gap: 8px;
+}
+
+.with-button button {
+  white-space: nowrap;
+}
+
+.hint {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+code {
+  font-size: 12px;
+  background: var(--surface-2);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.note,
+.privacy,
+.checks {
+  margin-top: 20px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.privacy p,
+.checks p {
+  margin: 4px 0;
+}
+
+.privacy p {
+  color: var(--muted);
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.saved {
+  margin: 10px 0 0;
+  color: var(--muted);
+}
+
+.good,
+.bad {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.good {
+  color: var(--ok);
+}
+
+.bad {
+  color: var(--danger);
+}
+</style>

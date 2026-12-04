@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>Tabnaut</title>
+  <defs>
+    <linearGradient id="visor" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5eead4" />
+      <stop offset="1" stop-color="#6366f1" />
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="#171a2e" />
+  <circle cx="64" cy="66" r="40" fill="#f4f5fb" />
+  <rect x="34" y="46" width="60" height="38" rx="19" fill="url(#visor)" />
+  <path
+    d="M46 58c4-5 10-7 16-7"
+    stroke="#ffffff"
+    stroke-opacity=".85"
+    stroke-width="6"
+    stroke-linecap="round"
+    fill="none"
+  />
+  <path d="M100 14l3 7 7 3-7 3-3 7-3-7-7-3 7-3z" fill="#fcd34d" />
+</svg>
