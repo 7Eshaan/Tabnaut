@@ -6,6 +6,12 @@ All notable changes to Tabnaut. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- *Allow Tabnaut on all sites*, a switch under *Agent* in Settings, so tasks stop asking for each
+  new site. Off by default; the browser asks you to confirm, and turning it off gives the access
+  back. Risky steps still ask first.
+
 ## [0.3.0] - 2026-12-05
 
 A new look for the panel and Settings.

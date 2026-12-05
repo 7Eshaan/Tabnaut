@@ -157,7 +157,8 @@ step by step:
   instead, choose **Ask before: Every step** under *Agent* in Settings.
 - When it needs details only you have, it asks in the panel and waits for your answer.
 - When a task reaches a site you haven't allowed, the panel asks first. If you say no, the task
-  doesn't touch that site.
+  doesn't touch that site. To stop being asked, turn on **Allow Tabnaut on all sites** under
+  *Agent* in Settings; risky steps still wait for your OK.
 - It never types into password, payment-card or one-time-code fields; it asks you to fill those
   in.
 - For tasks that span several sites, such as *"Compare the Aurora X2 headphones at these three
@@ -565,7 +566,8 @@ Each choice below comes with its main trade-off.
   site you're on), `tabGroups` (to name the Tabnaut group) and `scripting` at install, but no
   access to any site. You grant each site from
   the panel through `optional_host_permissions`. *Trade-off:* one extra click per new site, and
-  the `tabs` permission's install warning.
+  the `tabs` permission's install warning. If that click gets in the way, a switch in Settings
+  grants access to all sites at once (the browser asks you to confirm) and takes it back.
 - **The page reader is injected only when needed.** It isn't a manifest content script, so it
   never runs on pages you haven't asked about. It lives in the extension's isolated world, where
   page scripts can't see or call it.

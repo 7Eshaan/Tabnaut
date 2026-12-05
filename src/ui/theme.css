@@ -258,6 +258,47 @@ input[type="checkbox"] {
   margin: 0;
 }
 
+/* A checkbox with role="switch" looks like one: a 36 × 20 track and a knob. */
+input[type="checkbox"][role="switch"] {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  cursor: pointer;
+  transition: background-color 180ms var(--ease);
+}
+
+input[type="checkbox"][role="switch"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 20%);
+  transition: transform 180ms var(--ease);
+}
+
+input[type="checkbox"][role="switch"]:checked {
+  background: var(--accent);
+}
+
+input[type="checkbox"][role="switch"]:checked::after {
+  transform: translateX(16px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  input[type="checkbox"][role="switch"],
+  input[type="checkbox"][role="switch"]::after {
+    transition: none;
+  }
+}
+
 /* Focus: a 2px ring in the accent, 2px off the control, never animated. */
 summary:focus-visible,
 a:focus-visible,

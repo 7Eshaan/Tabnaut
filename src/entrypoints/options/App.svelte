@@ -6,7 +6,14 @@ import { createModel } from '@/llm/create-model';
 import { describeError } from '@/llm/errors';
 import { listModels } from '@/llm/list-models';
 import { builtInPrice, PRICES_AS_OF } from '@/llm/pricing';
-import { hostOf, providerAccessPattern } from '@/page/site-access';
+import {
+  hasAllSitesAccess,
+  hostOf,
+  providerAccessPattern,
+  removeAllSitesAccess,
+  requestAllSitesAccess,
+  watchPermissions,
+} from '@/page/site-access';
 import { debuggerApi } from '@/page/trusted-input';
 import {
   defaultSettings,
@@ -36,6 +43,8 @@ let models = $state<string[]>([]);
 let modelsMessage = $state('');
 let loadingModels = $state(false);
 let check = $state<CheckState>({ state: 'idle' });
+// Whether Tabnaut may use every site without asking (the `<all_urls>` permission).
+let allSites = $state(false);
 // The price fields, as typed (empty means "no price of my own").
 let priceIn = $state<number | null>(null);
 let priceOut = $state<number | null>(null);
@@ -62,12 +71,36 @@ function typedPrice(): { input: number; output: number } | null {
     : null;
 }
 
-onMount(async () => {
-  draft = await loadSettings();
-  selected = draft.activeProvider ?? 'anthropic';
-  showPrice(selected);
-  loaded = true;
+onMount(() => {
+  void (async () => {
+    draft = await loadSettings();
+    selected = draft.activeProvider ?? 'anthropic';
+    showPrice(selected);
+    allSites = await hasAllSitesAccess();
+    loaded = true;
+  })();
+  // The permission can also change in the browser's own extension settings,
+  // or from the inspector's screenshot button.
+  return watchPermissions(() => {
+    void hasAllSitesAccess().then((granted) => (allSites = granted));
+  });
 });
+
+/**
+ * Turns access to all sites on or off. The browser asks the user to confirm
+ * turning it on. Call before any `await`: Firefox prompts only during a click.
+ */
+function setAllSites(event: Event) {
+  const input = event.currentTarget as HTMLInputElement;
+  const change = input.checked ? requestAllSitesAccess() : removeAllSitesAccess();
+  void change
+    .catch(() => false)
+    .then(() => hasAllSitesAccess())
+    .then((granted) => {
+      allSites = granted;
+      input.checked = granted;
+    });
+}
 
 function choose(id: ProviderId) {
   selected = id;
@@ -408,6 +441,28 @@ async function testConnection() {
         </label>
         <p class="muted small">Tabnaut waits for your OK before each click, keystroke and page.</p>
       </fieldset>
+      <h3>Site access</h3>
+      <label class="toggle">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={allSites}
+          aria-checked={allSites}
+          onchange={setAllSites}
+          data-testid="all-sites"
+        >
+        Allow Tabnaut on all sites
+      </label>
+      <p class="muted small" data-testid="all-sites-hint">
+        {#if allSites}
+          Tabnaut can read and use any site without asking first. It still asks before risky steps,
+          still checks information passed from one site to another, and still can't use browser or
+          store pages. Turn this off to go back to allowing sites one at a time.
+        {:else}
+          Off: Tabnaut asks the first time it needs each site. On: it never asks, which also lets it
+          read any page you open it on. Risky steps still wait for your OK.
+        {/if}
+      </p>
       {#if canUseTrustedInput}
         <label class="toggle">
           <input type="checkbox" checked={draft.agent.trustedInput} onchange={setTrustedInput}>
@@ -697,6 +752,20 @@ code {
 
 .toggle {
   font-weight: 500;
+}
+
+h3 {
+  margin: var(--s-6) 0 0;
+  font-size: var(--t-lead);
+  font-weight: 500;
+}
+
+.agent > h3 + .toggle {
+  margin-top: var(--s-3);
+}
+
+.toggle + .small + .toggle {
+  margin-top: var(--s-5);
 }
 
 .privacy {

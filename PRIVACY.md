@@ -49,8 +49,8 @@ redirects. All connections to hosted providers use HTTPS.
 - **The current conversation and a running task's progress** are kept in session storage
   (`storage.session`), which lives in memory and is cleared when the browser closes.
 - **Site access** is a browser permission you grant one site at a time, including the address of a
-  model server on the internet that needs it. You can remove it in the browser's extension
-  settings.
+  model server on the internet that needs it, or for all sites at once with the switch in
+  Settings. You can remove it with that switch or in the browser's extension settings.
 
 To delete everything Tabnaut stores, start a new chat (clears the conversation), delete your saved
 workflows, remove your key in Settings, or uninstall the extension, which removes all of its
@@ -64,7 +64,7 @@ storage.
 | `tabs` | Know which tab you're on (to offer "Allow on this site") and list the tabs a task uses. |
 | `tabGroups` | Put the tabs a task opens into one group named *Tabnaut*, where the browser supports tab groups. |
 | `scripting` | Run the page reader on a site you've allowed, when a task needs it, and use the tools that site offers to agents. |
-| Site access (optional, per site) | Read and act on the pages you allow. Nothing is granted at install. A screenshot in the page inspector needs access to all sites, which it asks for first. |
+| Site access (optional, per site) | Read and act on the pages you allow. Nothing is granted at install. You can allow all sites at once with a switch in Settings. A screenshot in the page inspector needs access to all sites, which it asks for first. |
 | Side panel / sidebar | Show Tabnaut next to the page. |
 
 ## Children

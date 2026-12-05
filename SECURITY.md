@@ -66,6 +66,11 @@ The layers that matter most live in code, outside the model's reach.
   there, so if you say no, the tab stays where it was. A "no" holds for the rest of the task,
   including other names for the same site: `localhost`, `127.0.0.1` and `[::1]` all count as
   this computer, and a different port is the same site.
+- **All sites, if you choose.** A switch in Settings (*Allow Tabnaut on all sites*) asks the
+  browser for access to every site, so tasks no longer stop at each new one. It's off by default
+  and the browser asks you to confirm. It removes only the per-site question: confirmations for
+  risky steps, the cross-site data check, prompt-injection defences and the pages Tabnaut can
+  never use are unchanged. Turning it off gives the permission back.
 - **Provider addresses.** For a compatible model server on the internet, Settings asks for access
   to that one address (when you load models, test or save), because some APIs don't allow browser
   requests otherwise. It's the same per-site permission, so that address also counts as a site

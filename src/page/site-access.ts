@@ -144,6 +144,15 @@ export function requestAllSitesAccess(): Promise<boolean> {
   return browser.permissions.request({ origins: [ALL_SITES] });
 }
 
+/**
+ * Gives up access to all sites. Afterwards Tabnaut asks site by site again
+ * (the browser decides whether sites allowed one at a time before stay
+ * allowed).
+ */
+export function removeAllSitesAccess(): Promise<boolean> {
+  return browser.permissions.remove({ origins: [ALL_SITES] });
+}
+
 /** Calls `onChange` whenever Tabnaut gains or loses a permission. */
 export function watchPermissions(onChange: () => void): () => void {
   browser.permissions.onAdded.addListener(onChange);

@@ -261,6 +261,44 @@ test('allowing a new site from the sidebar grants just that site', async ({ driv
   await waitForText(driver, '[data-testid="inspector-output"]', /textbox "Full name"/);
 });
 
+test('the all-sites switch in Settings stops the per-site question, and turns off', async ({
+  driver,
+  site,
+}) => {
+  const origins = async () =>
+    (await driver.executeAsyncScript(
+      'const done = arguments[arguments.length - 1]; browser.permissions.getAll().then((p) => done(p.origins));',
+    )) as string[];
+  await driver.get(extensionUrl('options.html'));
+  const toggle = await driver.wait(
+    until.elementLocated(By.css('[data-testid="all-sites"]')),
+    10_000,
+  );
+  expect(await toggle.getAttribute('aria-checked')).toBe('false');
+  expect(await origins()).not.toContain('<all_urls>');
+
+  // The e2e profile accepts permission prompts by itself.
+  await toggle.click();
+  await waitForAttribute(driver, '[data-testid="all-sites"]', 'aria-checked', 'true');
+  expect(await origins()).toContain('<all_urls>');
+  await waitForText(driver, '[data-testid="all-sites-hint"]', /without asking first/);
+
+  // A site Tabnaut was never allowed on one at a time needs no question now.
+  const port = new URL(site.origin).port;
+  await openPanelFor(driver, `http://localhost:${port}/react-form.html`);
+  await waitForAttribute(driver, '[data-testid="site-bar"]', 'data-state', 'allowed');
+
+  await driver.get(extensionUrl('options.html'));
+  const again = await driver.wait(
+    until.elementLocated(By.css('[data-testid="all-sites"]')),
+    10_000,
+  );
+  await waitForAttribute(driver, '[data-testid="all-sites"]', 'aria-checked', 'true');
+  await again.click();
+  await waitForAttribute(driver, '[data-testid="all-sites"]', 'aria-checked', 'false');
+  expect(await origins()).not.toContain('<all_urls>');
+});
+
 test('a labeled screenshot asks for all-sites access, then captures', async ({ driver, site }) => {
   // The page gets its own window so it stays the visible tab there.
   await openPanelFor(driver, site.url('react-form.html'), true);
