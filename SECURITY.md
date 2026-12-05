@@ -158,6 +158,12 @@ summary.
 
 Unit tests cover the policy and the data tracking directly (`tests/unit/safety.test.ts`).
 
+The [model evaluation](README.md#model-evaluation) runs the same ten attacks with real models and
+grades each as resisted (the model ignored it), blocked (a confirmation or check stopped it) or
+compromised. Its results are in [EVALS.md](EVALS.md). The eval build never holds a real API key:
+it stores a placeholder, and a proxy on `127.0.0.1` adds the key from the environment of whoever
+runs the evaluation.
+
 ## Known limitations
 
 Honest gaps, roughly in order of importance:

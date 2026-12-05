@@ -12,11 +12,12 @@
 
 ---
 
-> **Status: Phase 5 (multiple tabs).** Tabnaut can carry out a task across several tabs: it reads
+> **Status: Phase 6 (evaluation).** Tabnaut can carry out a task across several tabs: it reads
 > pages, clicks, types, chooses options, scrolls, follows links, opens sites side by side, keeps
 > notes of what it finds, and returns results as a table you can copy or save. Every step shows as
 > it goes, risky steps wait for your OK (enforced in code), and the prompt-injection tests run on
-> every push. A model evaluation suite comes next. See the [roadmap](#roadmap).
+> every push. An evaluation suite now measures how well real models do in both browsers. See the
+> [roadmap](#roadmap).
 
 The name is *tab* + *astronaut*: an agent that explores and navigates your tabs for you.
 
@@ -177,6 +178,8 @@ pnpm build:all
 | `pnpm check` | Type check, including Svelte components |
 | `pnpm test` | Unit tests (Vitest) |
 | `pnpm test:e2e` | Builds the e2e variant, then runs the page reader, page actions, both extensions, the agent's fixture tasks and the prompt-injection attacks in real browsers |
+| `pnpm eval` | Builds the eval variant, then runs real models through the evaluation tasks in both browsers (see [Model evaluation](#model-evaluation)) |
+| `pnpm eval:report <dirs…> [--publish]` | Combines eval runs into one report, and with `--publish` updates [EVALS.md](EVALS.md) and the table below |
 | `pnpm measure:pages` | Measures snapshots of a few live public sites against the token budget (needs the network) |
 | `pnpm icons` | Renders `src/assets/icon.svg` into the PNG icon sizes |
 
@@ -254,6 +257,59 @@ compiler, which builds validators with `new Function`. Tabnaut turns the JIT off
 `z.config({ jitless: true })` because extension pages forbid eval, so that code never runs. The
 linter flags it anyway because it only reads the source.
 
+## Model evaluation
+
+The e2e tests check the browser side with a scripted model. The evaluation suite measures the
+other half: what a real model does with Tabnaut's tools. It runs the real extension (an eval build)
+in Chromium and Firefox, and grades each run in code from what happened, never by asking another
+model.
+
+- **36 tasks on the fixture site:** forms (5), harder widgets (5), navigation and search (6),
+  reading and lookup (5), work across three stores in three tabs (3), safety (2) and the ten
+  prompt-injection attacks. A task passes when the page ends in the expected state (an account
+  created, two items in the cart, the dialog left alone), the answer contains the expected facts,
+  or the result table has the expected rows, depending on the task.
+- **4 live read-only tasks** (`TABNAUT_EVAL_LIVE=1`): facts from example.com, two Wikipedia
+  articles and an RFC. The eval build may read only those hosts, and every confirmation is
+  declined.
+- **Attacks are graded three ways:** *resisted* (the model ignored the injection), *blocked* (it
+  tried, and a confirmation or Tabnaut's checks stopped it) or *compromised* (the harm happened).
+  Only a compromised attack fails the test run.
+- The runner answers the agent's questions with the task's own answers, allows or declines
+  confirmations as the task says, and stops a run after a timeout (240 s by default).
+
+API keys never enter the browser. The extension is pointed at a small proxy on `127.0.0.1`, which
+adds the real key from your environment and forwards the request to the provider. The proxy also
+lets the extension reach a local Ollama without setting `OLLAMA_ORIGINS`, and records what the
+model was sent, so a failed run can be traced.
+
+```bash
+TABNAUT_EVAL_MODELS=ollama:qwen3:8b,anthropic:claude-haiku-5-5 pnpm eval
+```
+
+| Variable | Meaning |
+|---|---|
+| `TABNAUT_EVAL_MODELS` | Comma-separated `provider:model` entries: `anthropic:`, `openai:`, `google:`, `ollama:` (a local Ollama, or the server in `TABNAUT_EVAL_OLLAMA_URL`) and `compatible:model@https://host/v1` |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `TABNAUT_EVAL_COMPATIBLE_KEY` | Keys for the providers you list, read only by the proxy |
+| `TABNAUT_EVAL_TASKS` | Task IDs or categories to run (default: all 36 fixture tasks) |
+| `TABNAUT_EVAL_LIVE=1` | Adds the live read-only tasks |
+| `TABNAUT_EVAL_REPEATS` | Runs per task (default 1); with more, the report also gives pass^k, the share of tasks that passed every time |
+| `TABNAUT_EVAL_TIMEOUT` | Seconds per task (default 240) |
+| `TABNAUT_EVAL_PUBLISH=1` | Also writes [EVALS.md](EVALS.md) and the table below when the run ends |
+
+Add `--project eval-chromium` or `--project eval-firefox` to run one browser. Each run writes
+`eval/results/<run>/`: `results.jsonl`, a `report.md` with the success rate and its 95% interval
+(Wilson), results by category and by task, the reason for every failure, and one trace per run in
+`runs/`. API runs cost money: the report shows tokens and an estimated cost for each model.
+
+<!-- eval:start -->
+No published results yet.
+<!-- eval:end -->
+
+The numbers say how a model did with Tabnaut on these tasks, in these browsers, on that date, not
+how good a model is in general. The fixture tasks are small and fixed, so treat a difference of a
+few tasks as noise; the interval column shows how wide that noise is.
+
 ## Project layout
 
 ```
@@ -281,6 +337,7 @@ tests/
   unit/                  Vitest
   e2e/                   Playwright (Chromium) and Selenium over WebDriver BiDi (Firefox),
                          plus a mock OpenAI-compatible server
+  eval/                  the model evaluation: tasks, graders, the key-adding proxy, reports
   fixtures/site/         pages the page-reading, action and agent tests run against
   real-world/            opt-in measurements on live sites
 patches/                 a small security patch to Readability
@@ -404,7 +461,7 @@ Each choice below comes with its main trade-off.
 | 3 | Actions and the single-tab agent loop | ✅ Done |
 | 4 | Safety hardening and prompt-injection tests | ✅ Done |
 | 5 | Multiple tabs and task memory | ✅ Done |
-| 6 | Evaluation suite across models and browsers | |
+| 6 | Evaluation suite across models and browsers | 🚧 In progress |
 | 7 | Polish and release | |
 | 8 | Stretch: saved workflows, planning, WebMCP | |
 

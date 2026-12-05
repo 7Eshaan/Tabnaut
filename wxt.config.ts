@@ -27,6 +27,8 @@ export default defineConfig({
       '.vscode/**',
       'test-results/**',
       'playwright-report/**',
+      // Local eval runs: traces hold the pages and prompts a model was sent.
+      'eval/results/**',
     ],
   },
   // WXT defaults Firefox to MV2; Tabnaut targets MV3 everywhere.
@@ -56,6 +58,18 @@ export default defineConfig({
     // E2E builds (`--mode e2e`, in .output/*-e2e) can read the local test
     // servers without a permission prompt, which automation can't click.
     ...(mode === 'e2e' ? { host_permissions: ['http://127.0.0.1/*'] } : {}),
+    // Eval builds (`--mode eval`, see tests/eval) also read the public pages
+    // of the live read-only tasks (LIVE_HOSTS in tests/eval/tasks.ts).
+    ...(mode === 'eval'
+      ? {
+          host_permissions: [
+            'http://127.0.0.1/*',
+            'https://example.com/*',
+            'https://en.wikipedia.org/*',
+            'https://www.rfc-editor.org/*',
+          ],
+        }
+      : {}),
     action: {
       default_title: 'Open Tabnaut',
     },

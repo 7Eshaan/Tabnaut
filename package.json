@@ -27,6 +27,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "pnpm build:e2e && playwright test",
+    "build:eval": "wxt build --mode eval && wxt build -b firefox --mode eval",
+    "eval": "pnpm build:eval && playwright test -c playwright.eval.config.ts",
+    "eval:report": "node scripts/eval-report.ts",
     "measure:pages": "pnpm build:e2e && TABNAUT_REAL_WORLD=1 playwright test --project=real-world",
     "postinstall": "wxt prepare",
     "icons": "node scripts/generate-icons.ts"

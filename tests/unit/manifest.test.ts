@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GECKO_ID } from '@/shared/ids';
 import config from '../../wxt.config';
+import { LIVE_HOSTS } from '../eval/tasks';
 
 async function manifestFor(browser: 'chrome' | 'firefox') {
   if (typeof config.manifest !== 'function') throw new Error('Expected a manifest function');
@@ -51,6 +52,19 @@ describe('manifest config', () => {
     expect(manifest.host_permissions).toEqual(['http://127.0.0.1/*']);
     // ...and include Chrome's debugger, to test trusted input.
     expect(manifest.permissions).toContain('debugger');
+  });
+
+  it('lets eval builds read only the local servers and the live tasks’ sites', async () => {
+    if (typeof config.manifest !== 'function') throw new Error('Expected a manifest function');
+    const manifest = await config.manifest({
+      browser: 'firefox',
+      manifestVersion: 3,
+      mode: 'eval',
+      command: 'build',
+    });
+    const hosts = (manifest.host_permissions ?? []).map((pattern) => new URL(pattern).hostname);
+    expect(hosts.sort()).toEqual(['127.0.0.1', ...LIVE_HOSTS].sort());
+    expect(config.zip?.excludeSources).toContain('eval/results/**');
   });
 
   it('leaves the debugger permission out of store builds', async () => {
