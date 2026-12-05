@@ -1,6 +1,8 @@
 <script lang="ts">
+import { tick } from 'svelte';
 import Icon from '@/ui/Icon.svelte';
-import type { Workflow } from '@/workflows/types';
+import { askLabels, type FillInValues } from '@/workflows/fill-in';
+import { WORKFLOW_LIMITS, type Workflow } from '@/workflows/types';
 
 let {
   workflows,
@@ -14,13 +16,48 @@ let {
   canRun: boolean;
   /** Why workflows can't run right now, if they can't. */
   why: string;
-  onrun: (workflow: Workflow) => void;
+  /** `values`: what the user filled in, for a workflow that asks for values. */
+  onrun: (workflow: Workflow, values: FillInValues) => void;
   ondelete: (id: string) => void;
   onclose: () => void;
 } = $props();
 
 /** The workflow waiting for "Delete?" to be confirmed. */
 let deleting = $state<string | null>(null);
+/** The workflow whose fill-in form is open, and what's been typed in it. */
+let filling = $state<string | null>(null);
+let values = $state<FillInValues>({});
+let form = $state<HTMLFormElement>();
+
+async function run(workflow: Workflow) {
+  if (askLabels(workflow).length === 0) {
+    onrun(workflow, {});
+    return;
+  }
+  filling = workflow.id;
+  values = {};
+  deleting = null;
+  await tick();
+  form?.querySelector('input')?.focus();
+}
+
+function submit(event: SubmitEvent, workflow: Workflow) {
+  event.preventDefault();
+  const labels = askLabels(workflow);
+  if (labels.some((label) => !values[label]?.trim())) return;
+  const filled = Object.fromEntries(labels.map((label) => [label, values[label] ?? '']));
+  filling = null;
+  values = {};
+  onrun(workflow, filled);
+}
+
+function onkeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    filling = null;
+  }
+}
 
 function hostOf(url: string): string {
   try {
@@ -64,9 +101,37 @@ function hostOf(url: string): string {
                 {' · '}{hostOf(workflow.startUrl)}
               {/if}
               {' · '}{workflow.finish === 'model' ? 'then the model answers' : 'no model needed'}
+              {#if askLabels(workflow).length}
+                {' · '}asks for {askLabels(workflow).join(', ')}
+              {/if}
             </span>
           </div>
-          {#if deleting === workflow.id}
+          {#if filling === workflow.id}
+            <form
+              class="fill"
+              bind:this={form}
+              onsubmit={(event) => submit(event, workflow)}
+              aria-label="Values for {workflow.name}"
+              data-testid="fill-in"
+            >
+              <p class="muted">Used for this run only, not saved.</p>
+              {#each askLabels(workflow) as label, index (label)}
+                <label for="fill-{workflow.id}-{index}">{label}</label>
+                <input
+                  id="fill-{workflow.id}-{index}"
+                  bind:value={values[label]}
+                  maxlength={WORKFLOW_LIMITS.value}
+                  autocomplete="off"
+                  {onkeydown}
+                  required
+                >
+              {/each}
+              <div class="actions">
+                <button class="primary" type="submit" disabled={!canRun}>Run</button>
+                <button type="button" onclick={() => (filling = null)}>Cancel</button>
+              </div>
+            </form>
+          {:else if deleting === workflow.id}
             <div class="actions">
               <button
                 type="button"
@@ -87,7 +152,7 @@ function hostOf(url: string): string {
                 class="run"
                 disabled={!canRun}
                 aria-label={`Run ${workflow.name}`}
-                onclick={() => onrun(workflow)}
+                onclick={() => void run(workflow)}
               >
                 <Icon name="play" size={14} /> Run
               </button>
@@ -145,6 +210,7 @@ ul {
 
 li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s-3);
   padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4);
@@ -172,6 +238,24 @@ li {
   align-items: center;
   gap: var(--s-1);
   flex-shrink: 0;
+}
+
+.fill {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  flex-basis: 100%;
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--border);
+}
+
+.fill label {
+  font-weight: 500;
+  font-size: var(--t-small);
+}
+
+.fill .actions {
+  margin-top: var(--s-1);
 }
 
 .run {

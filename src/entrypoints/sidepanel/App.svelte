@@ -9,7 +9,8 @@ import {
 } from '@/agent/checkpoint';
 import { RunControl, type RunState } from '@/agent/control';
 import { describeStep } from '@/agent/describe';
-import { MAX_STEPS, runAgent, type StepEvent } from '@/agent/loop';
+import { type AgentOutcome, MAX_STEPS, runAgent, type StepEvent } from '@/agent/loop';
+import { planNote, planTask, planTools } from '@/agent/plan';
 import icon from '@/assets/icon.svg';
 import { loadChat, saveChat } from '@/chat/chat-store';
 import type { ChatActivity, ChatMessage } from '@/chat/types';
@@ -39,13 +40,15 @@ import {
   resolveProvider,
   type Settings,
 } from '@/shared/providers';
-import { loadSettings, watchSettings } from '@/shared/settings-store';
+import { loadSettings, saveSettings, watchSettings } from '@/shared/settings-store';
 import Icon from '@/ui/Icon.svelte';
+import { type FillInValues, withAsks, withValues } from '@/workflows/fill-in';
 import { WorkflowRecorder } from '@/workflows/record';
 import { runWorkflow } from '@/workflows/replay';
 import { deleteWorkflow, loadWorkflows, saveWorkflow, watchWorkflows } from '@/workflows/store';
 import type { Workflow } from '@/workflows/types';
 import Inspector from './Inspector.svelte';
+import PlanCard from './PlanCard.svelte';
 import ResultTable from './ResultTable.svelte';
 import RunBar, { type AgentPrompt } from './RunBar.svelte';
 import SaveWorkflow from './SaveWorkflow.svelte';
@@ -88,6 +91,8 @@ let runStatus = $state('');
 let runUsage = $state('');
 let pending = $state<PendingPrompt | null>(null);
 let interrupted = $state<AgentCheckpoint | null>(null);
+/** A plan waiting for the user: approve it (as edited) or turn it down. */
+let planReview = $state<{ resolve: (steps: string[] | null) => void } | null>(null);
 let composer = $state<HTMLTextAreaElement>();
 /** Read out by screen readers when it changes (a reply finished, a task ended). */
 let announcement = $state('');
@@ -212,7 +217,7 @@ function updateActivity(live: ChatMessage, event: StepEvent, host: BrowserHost) 
       label,
       status: 'running',
     };
-    if (event.tool !== 'done' && event.tool !== 'ask_user') {
+    if (!['done', 'ask_user', 'propose_plan', 'plan_progress'].includes(event.tool)) {
       const steps = list.filter((entry) => entry.kind === 'step').length + 1;
       runStatus = `Step ${steps} · ${label}`;
     }
@@ -233,7 +238,9 @@ function updateActivity(live: ChatMessage, event: StepEvent, host: BrowserHost) 
       detail: event.error instanceof Error ? event.error.message : String(event.error),
     };
   }
-  if (event.tool === 'done') return;
+  // The plan card shows these.
+  if (event.tool === 'done' || event.tool === 'propose_plan' || event.tool === 'plan_progress')
+    return;
   if (index >= 0) list[index] = item;
   else list.push(item);
   live.activity = list;
@@ -251,12 +258,22 @@ interface StartOptions {
   tabId: number;
   /** The tab's address when the task was sent (where a saved workflow starts). */
   startUrl?: string;
-  resume?: { messages: AgentCheckpoint['messages']; steps: number; tabs?: AgentCheckpoint['tabs'] };
+  resume?: Pick<AgentCheckpoint, 'messages' | 'steps' | 'tabs' | 'plan' | 'planProgress'>;
   /** Run this saved workflow instead of asking the model from the start. */
   workflow?: Workflow;
+  /** The values the user filled in for the workflow (already in its steps). */
+  values?: FillInValues;
 }
 
-async function startRun({ history, task, tabId, startUrl = '', resume, workflow }: StartOptions) {
+async function startRun({
+  history,
+  task,
+  tabId,
+  startUrl = '',
+  resume,
+  workflow,
+  values = {},
+}: StartOptions) {
   if (!resolved.ok || control) return;
   const provider = resolved.provider;
   const modelLabel = `${PROVIDERS[provider.id].label} · ${provider.model}`;
@@ -288,6 +305,7 @@ async function startRun({ history, task, tabId, startUrl = '', resume, workflow 
   // Where text came from: the user's own messages may go anywhere.
   const provenance = new Provenance();
   for (const message of history) if (message.role === 'user') provenance.addUser(message.text);
+  for (const value of Object.values(values)) provenance.addUser(value);
 
   // A new task's steps are recorded, so it can be saved as a workflow if it goes well.
   const recorder = resume || workflow ? null : new WorkflowRecorder();
@@ -362,30 +380,51 @@ async function startRun({ history, task, tabId, startUrl = '', resume, workflow 
     }
   };
 
+  // An approved plan the task follows, ticking steps off as it goes.
+  let followed: string[] | undefined = resume?.plan;
+  if (followed) {
+    live.plan = { steps: followed, state: 'running', progress: { ...resume?.planProgress } };
+  }
+  const onProgress = (step: number, state: 'done' | 'skipped') => {
+    if (live.plan) live.plan.progress = { ...live.plan.progress, [step]: state };
+  };
+
+  const events = {
+    onText: (delta: string) => {
+      live.text += delta;
+      void scrollToEnd();
+    },
+    onNarration: (text: string) => {
+      if (live.text.endsWith(text)) live.text = live.text.slice(0, -text.length).trimEnd();
+      addActivity(live, {
+        id: crypto.randomUUID(),
+        kind: 'note',
+        label: text.trim(),
+        status: 'done',
+      });
+    },
+    onStep,
+    onUsage: (usage: Parameters<typeof addUsage>[1]) => {
+      const total = addUsage(live.usage ?? NO_USAGE, usage, pricing);
+      live.usage = { ...total, ...(local ? { local } : {}) };
+      runUsage = formatUsage(total, local);
+    },
+  };
+
   const agent = async (taskNote?: string) => {
     live.model = modelLabel;
+    const plan = followed;
+    const notes = [taskNote, plan && !resume ? planNote(plan) : undefined].filter(Boolean);
     return runAgent({
       model: await createModel(provider),
       history,
       host,
       control: run,
       ...(resume ? { resume: { messages: resume.messages, steps: resume.steps } } : {}),
-      ...(taskNote ? { taskNote } : {}),
+      ...(notes.length ? { taskNote: notes.join('\n\n') } : {}),
+      ...(plan ? { extraTools: planTools(plan, onProgress) } : {}),
       events: {
-        onText: (delta) => {
-          live.text += delta;
-          void scrollToEnd();
-        },
-        onNarration: (text) => {
-          if (live.text.endsWith(text)) live.text = live.text.slice(0, -text.length).trimEnd();
-          addActivity(live, {
-            id: crypto.randomUUID(),
-            kind: 'note',
-            label: text.trim(),
-            status: 'done',
-          });
-        },
-        onStep,
+        ...events,
         onCheckpoint: (saved, steps) =>
           saveCheckpoint({
             tabId,
@@ -393,28 +432,61 @@ async function startRun({ history, task, tabId, startUrl = '', resume, workflow 
             task,
             messages: saved,
             steps,
+            ...(plan ? { plan, planProgress: $state.snapshot(live.plan?.progress) ?? {} } : {}),
             savedAt: Date.now(),
           }),
-        onUsage: (usage) => {
-          const total = addUsage(live.usage ?? NO_USAGE, usage, pricing);
-          live.usage = { ...total, ...(local ? { local } : {}) };
-          runUsage = formatUsage(total, local);
-        },
       },
     });
   };
 
+  /** Plans first, waits for the user's review, then runs the approved plan. */
+  const planThenRun = async (): Promise<AgentOutcome> => {
+    const planned = await planTask({
+      model: await createModel(provider),
+      history,
+      host,
+      control: run,
+      events,
+    });
+    if (planned.status !== 'planned' || !planned.plan) return planned;
+    live.plan = { steps: planned.plan, state: 'review' };
+    live.text = '';
+    runStatus = 'Waiting for you to review the plan';
+    announcement = 'Tabnaut wrote a plan. Review it, then run it or cancel.';
+    void scrollToEnd();
+    const approved = await new Promise<string[] | null>((resolve) => {
+      planReview = { resolve };
+      run.signal.addEventListener('abort', () => resolve(null), { once: true });
+    });
+    planReview = null;
+    if (run.signal.aborted) throw run.signal.reason ?? new Error('Stopped');
+    if (!approved) {
+      live.plan.state = 'cancelled';
+      return {
+        status: 'answered',
+        text: 'Plan cancelled. Nothing was done on the page.',
+        steps: planned.steps,
+      };
+    }
+    followed = approved;
+    live.plan = { steps: approved, state: 'running', progress: {} };
+    runStatus = '';
+    return agent();
+  };
+
   try {
     const outcome = workflow
-      ? await runWorkflow({ workflow, host, control: run, onStep, runModel: agent })
-      : await agent();
+      ? await runWorkflow({ workflow, host, control: run, onStep, runModel: agent, values })
+      : settings.agent.planFirst && !resume
+        ? await planThenRun()
+        : await agent();
     live.text = outcome.text;
     if (outcome.table) live.table = outcome.table;
     live.status = 'done';
     if (outcome.status === 'step-limit' || outcome.status === 'stuck')
       live.outcome = outcome.status;
     else if (outcome.success === false) live.outcome = 'failed';
-    if (recorder && !live.outcome) {
+    if (recorder && !live.outcome && live.plan?.state !== 'cancelled') {
       const answered = outcome.status === 'answered' || Boolean(outcome.table);
       const draft = recorder.draft(task, startUrl, answered);
       if (draft) live.draft = draft;
@@ -430,6 +502,9 @@ async function startRun({ history, task, tabId, startUrl = '', resume, workflow 
     stopWatching();
     control = null;
     pending = null;
+    planReview = null;
+    // A plan never approved (the task stopped or failed while it waited) wasn't run.
+    if (live.plan?.state === 'review') live.plan.state = 'cancelled';
     runStatus = '';
     runUsage = '';
     announcement = replyAnnouncement(live);
@@ -475,9 +550,10 @@ async function send() {
 }
 
 /** Runs a saved workflow in the current tab, as a new request in the chat. */
-async function runSaved(workflow: Workflow) {
+async function runSaved(saved: Workflow, values: FillInValues) {
   if (!resolved.ok || busy) return;
   showWorkflows = false;
+  const workflow = withValues(saved, values);
   const tab = await currentTab();
   const history = [
     ...messages,
@@ -490,17 +566,17 @@ async function runSaved(workflow: Workflow) {
     } satisfies ChatMessage,
   ];
   messages = history;
-  await startRun({ history, task: workflow.prompt, tabId: tab?.id ?? -1, workflow });
+  await startRun({ history, task: workflow.prompt, tabId: tab?.id ?? -1, workflow, values });
 }
 
-async function saveDraft(message: ChatMessage, name: string) {
+async function saveDraft(message: ChatMessage, name: string, asks: Record<number, string>) {
   const draft = message.draft;
   if (!draft) return;
   await saveWorkflow({
     version: 1,
     id: crypto.randomUUID(),
     name,
-    ...$state.snapshot(draft),
+    ...withAsks($state.snapshot(draft), asks),
     createdAt: Date.now(),
   });
   message.savedAs = name;
@@ -525,6 +601,7 @@ function resumeInterrupted() {
       messages: checkpoint.messages,
       steps: checkpoint.steps,
       ...(checkpoint.tabs ? { tabs: checkpoint.tabs } : {}),
+      ...(checkpoint.plan ? { plan: checkpoint.plan, planProgress: checkpoint.planProgress } : {}),
     },
   });
 }
@@ -567,6 +644,25 @@ function answerConfirm(allowed: boolean) {
 
 function stop() {
   control?.stop();
+}
+
+function approvePlan(steps: string[]) {
+  const review = planReview;
+  planReview = null;
+  review?.resolve(steps);
+}
+
+function cancelPlan() {
+  const review = planReview;
+  planReview = null;
+  review?.resolve(null);
+}
+
+function togglePlanFirst() {
+  const next = $state.snapshot(settings);
+  next.agent.planFirst = !next.agent.planFirst;
+  settings = next;
+  void saveSettings(next);
 }
 
 /** What a screen reader hears when a run ends: the reply's start, or what went wrong. */
@@ -686,7 +782,7 @@ const OUTCOME_TAGS = {
           : busy
             ? 'Tabnaut is busy with a task.'
             : ''}
-        onrun={(workflow) => void runSaved(workflow)}
+        onrun={(workflow, values) => void runSaved(workflow, values)}
         ondelete={(id) => void deleteWorkflow(id)}
         onclose={() => (showWorkflows = false)}
       />
@@ -767,9 +863,12 @@ const OUTCOME_TAGS = {
                 {/each}
               </ul>
             {/if}
+            {#if message.plan}
+              <PlanCard plan={message.plan} onrun={approvePlan} oncancel={cancelPlan} />
+            {/if}
             {#if message.text}
               <div class="text">{message.text}</div>
-            {:else if message.status === 'streaming'}
+            {:else if message.status === 'streaming' && message.plan?.state !== 'review'}
               <div class="text muted">Thinking…</div>
             {/if}
             {#if message.table}
@@ -793,7 +892,7 @@ const OUTCOME_TAGS = {
               {:else if saving === message.id}
                 <SaveWorkflow
                   draft={message.draft}
-                  onsave={(name) => void saveDraft(message, name)}
+                  onsave={(name, asks) => void saveDraft(message, name, asks)}
                   oncancel={() => (saving = null)}
                 />
               {:else}
@@ -859,6 +958,18 @@ const OUTCOME_TAGS = {
         aria-label="Message to Tabnaut"
         disabled={!resolved.ok || (busy && !answering)}
       ></textarea>
+      <button
+        class="plan-toggle"
+        type="button"
+        aria-pressed={settings.agent.planFirst}
+        title={settings.agent.planFirst
+          ? 'Plan first is on: tasks start with a plan you review'
+          : 'Plan first: review a plan before a task acts'}
+        onclick={togglePlanFirst}
+        data-testid="plan-first"
+      >
+        <Icon name="list" size={15} /> Plan first
+      </button>
       {#if busy && !answering}
         <button class="send" type="button" onclick={stop} aria-label="Stop" title="Stop">
           <Icon name="stop" />
@@ -1228,6 +1339,35 @@ h1 {
 
 .box textarea:focus {
   box-shadow: none;
+}
+
+.plan-toggle {
+  flex: none;
+  min-height: 32px;
+  margin-bottom: 2px;
+  padding: 0 var(--s-2);
+  gap: var(--s-1);
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-small);
+}
+
+.plan-toggle[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .plan-toggle:hover:not(:disabled) {
+    border-color: transparent;
+    color: var(--text);
+  }
+
+  .plan-toggle[aria-pressed="true"]:hover:not(:disabled) {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
 }
 
 .send {

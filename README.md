@@ -20,8 +20,10 @@
 > **Status: v0.3.1.** Tabnaut carries out tasks across several tabs: it reads pages, clicks, types,
 > chooses options, scrolls, follows links, opens sites side by side, keeps notes of what it finds,
 > and returns results as a table you can copy or save. A task that went well can be saved as a
-> workflow and run again, without the model when the page hasn't changed, and pages that offer
-> tools to agents through WebMCP can be used directly. Every step shows as it goes, risky steps
+> workflow and run again, without the model when the page hasn't changed, asking for new values
+> such as an email each time if you like. With **Plan first** on, it writes a short plan for you to
+> review and edit before it acts. Pages that offer tools to agents through WebMCP can be used
+> directly. Every step shows as it goes, risky steps
 > wait for your OK (enforced in code), and the prompt-injection tests run on every push. An evaluation suite measures how well real models do in both browsers; see the
 > [results](#model-evaluation). Store listings are on their way; until then,
 > [install it from the release](#install).
@@ -36,9 +38,10 @@ The name is *tab* + *astronaut*: an agent that explores and navigates your tabs 
   navigate, and switch tabs.
 - Works across several pages and tabs, keeps track of what it finds, and returns summaries, lists or
   tables.
+- Can write a short plan first, for you to read and edit before anything happens on the page.
 - Saves a task that went well as a workflow you can run again. A saved workflow replays its steps
   itself, with the same checks, and calls the model only when a page has changed or there's
-  something to read and answer.
+  something to read and answer. It can ask for values such as an email on each run.
 - Uses the tools a site offers to agents through [WebMCP](https://webmachinelearning.github.io/webmcp/),
   a proposed web standard, when the page has them.
 - Stays under your control. Every step shows in a log and on the page, you can pause, stop or take
@@ -173,6 +176,20 @@ step by step:
 - If you close the panel mid-task, it offers to resume from the last finished step the next time
   you open it.
 
+### Plan first
+
+For longer tasks, turn on **Plan first** in the message box. Tabnaut then reads the page (it can't
+act yet) and writes a short plan: the steps it would take, where it needs you, and which steps are
+risky.
+
+- The plan appears in the panel before anything happens on the page. Edit any step, remove steps or
+  add your own, then choose **Run plan**, or **Cancel** to do nothing.
+- The task follows the plan you approved and ticks each step off as it goes.
+- A plan doesn't loosen anything: risky steps still ask **Allow this step?**, and site access and
+  the other checks apply as usual.
+- A plain question about the page gets a plain answer, without a plan.
+- The switch stays on until you turn it off.
+
 ### Saved workflows
 
 When a task goes well, choose **Save as workflow** under the reply. The form shows the steps that
@@ -188,8 +205,12 @@ button at the top of the panel, where **Run** starts one in the current tab.
   there, with the saved steps as a guide.
 - Tasks that gathered information or answered a question (notes, a table, a reply) replay their
   steps, then hand over to the model to read the results and answer.
-- Typed text is saved as it was, so a workflow types the same thing each time. Workflows stay in
-  your browser's local storage, on this device only.
+- Typed text is saved as it was, so a workflow types the same thing each time, unless you tick
+  **Ask each time** for that step when saving and give the value a name, such as *Email*. Then
+  **Run** asks for it first, the workflow types what you fill in, and the value isn't saved. Where
+  the request had the typed text, it's saved as *{Email}* and filled in on each run too. Steps
+  with the same name share one value.
+- Workflows stay in your browser's local storage, on this device only.
 
 ### Site tools (WebMCP)
 
@@ -630,7 +651,7 @@ Each choice below comes with its main trade-off.
 | 5 | Multiple tabs and task memory | ✅ Done |
 | 6 | Evaluation suite across models and browsers | ✅ Done |
 | 7 | Polish and release | ✅ Done |
-| 8 | Stretch: saved workflows, planning, WebMCP | 🟡 Saved workflows and WebMCP done |
+| 8 | Stretch: saved workflows, planning, WebMCP | 🟡 Saved workflows, WebMCP and planning done |
 
 ## Privacy
 

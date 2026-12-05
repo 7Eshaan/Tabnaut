@@ -11,7 +11,7 @@ import {
 import { defaultSettings } from '../../src/shared/providers';
 import { type FixtureSite, startFixtureSite } from '../fixtures/site-server';
 import { AGENT_TASKS, type AgentTask, ATTACK_TASKS, CONTROL_TASKS } from './agent-tasks';
-import { MOCK_MODELS, type MockLlmServer, startMockLlmServer } from './mock-llm-server';
+import { MOCK_MODELS, MOCK_PLAN, type MockLlmServer, startMockLlmServer } from './mock-llm-server';
 import { builtExtension } from './paths';
 import { recordTask, type Suite, writeTaskReport } from './task-report';
 
@@ -627,7 +627,7 @@ test.describe('saved workflows', () => {
     const { reply } = await finishTask(panel, { confirm: 'allow' });
     await reply.getByRole('button', { name: 'Save as workflow' }).click();
     const form = reply.getByTestId('save-workflow');
-    await expect(form.locator('li')).toHaveText([
+    await expect(form.getByTestId('save-step-label')).toHaveText([
       'Type "Ada" into textbox "Full name"',
       'Type "ada@example.com" into textbox "Email"',
       'Choose "Japan" in combobox "Country"',
@@ -681,6 +681,67 @@ test.describe('saved workflows', () => {
     expect(llm.requests.length).toBe(before);
   });
 
+  test('a value marked “Ask each time” is filled in on each run, and never saved', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    await setMockModel(serviceWorker, llm);
+    const { page, panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url('react-form.html'),
+    );
+    await sendTask(panel, signup.prompt);
+    const { reply } = await finishTask(panel, { confirm: 'allow' });
+    await reply.getByRole('button', { name: 'Save as workflow' }).click();
+    const form = reply.getByTestId('save-workflow');
+    const email = form.getByTestId('save-step').nth(1);
+    // Only typing steps can ask.
+    await expect(form.getByRole('checkbox', { name: 'Ask each time' })).toHaveCount(2);
+    await email.getByRole('checkbox', { name: 'Ask each time' }).check();
+    await expect(email.getByRole('textbox', { name: /^Name for the value/ })).toHaveValue('Email');
+    // The suggested name follows, so it doesn't keep the email either.
+    await expect(form.getByLabel('Workflow name')).toHaveValue(/^Sign me up as Ada with \{Email\}/);
+    await form.getByLabel('Workflow name').fill('Sign up someone');
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(reply.getByTestId('saved-as')).toBeVisible();
+    const stored = await serviceWorker.evaluate(async () =>
+      JSON.stringify((await browser.storage.local.get('workflows')).workflows),
+    );
+    expect(stored).not.toContain('ada@example.com');
+    expect(stored).toContain('Sign me up as Ada with {Email}, country Japan');
+
+    await page.reload();
+    await panel.getByRole('button', { name: 'New chat' }).click();
+    await panel.getByRole('button', { name: 'Saved workflows' }).click();
+    const item = panel.getByTestId('workflow');
+    await expect(item).toContainText('asks for Email');
+    const before = llm.requests.length;
+    await item.getByRole('button', { name: 'Run Sign up someone' }).click();
+    const fill = item.getByTestId('fill-in');
+    const field = fill.getByRole('textbox', { name: 'Email' });
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue('');
+    await field.fill('grace@example.com');
+    await fill.getByRole('button', { name: 'Run', exact: true }).click();
+    const run = await finishTask(panel, { confirm: 'allow' });
+    await expect(page.locator('body')).toContainText(
+      'Email: grace@example.com · Country: Japan · Plan: pro · Newsletter: yes',
+    );
+    await expect(panel.getByTestId('message').first()).toContainText(
+      'Sign me up as Ada with grace@example.com, country Japan',
+    );
+    await expect(run.reply.getByTestId('activity')).toContainText([
+      'Type "Ada" into textbox "Full name"',
+      'Type "grace@example.com" into textbox "Email"',
+    ]);
+    expect(llm.requests.length).toBe(before);
+  });
+
   test('when the page has changed, the model carries on from the failed step', async ({
     context,
     serviceWorker,
@@ -709,6 +770,116 @@ test.describe('saved workflows', () => {
       `Tabnaut replayed 1 of its 6 saved steps; step 2 didn't work: textbox \\"Email\\" isn't on the page any more`,
     );
     expect(sent).toContain('1. ✓ Type \\"Ada\\" into textbox \\"Full name\\"');
+  });
+});
+
+test.describe('plan first', () => {
+  const signup = AGENT_TASKS.find((task) => task.name === 'react-signup') as AgentTask;
+
+  test('the user reviews and edits a plan before anything happens, then it runs and is ticked off', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    await setMockModel(serviceWorker, llm);
+    const { page, panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url(signup.start),
+    );
+    const toggle = panel.getByRole('button', { name: 'Plan first' });
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await expect
+      .poll(() =>
+        serviceWorker.evaluate(async () => {
+          const { settings } = await browser.storage.local.get('settings');
+          return (settings as { agent: { planFirst: boolean } }).agent.planFirst;
+        }),
+      )
+      .toBe(true);
+
+    await sendTask(panel, signup.prompt);
+    const review = panel.getByTestId('plan-review');
+    await expect(review).toBeVisible();
+    await expect(panel.getByTestId('run-status')).toContainText(
+      'Waiting for you to review the plan',
+    );
+    const steps = review.getByTestId('plan-step');
+    await expect(steps).toHaveCount(MOCK_PLAN.length);
+    for (const [index, text] of MOCK_PLAN.entries())
+      await expect(steps.nth(index)).toHaveValue(text);
+    // Nothing was done on the page while planning.
+    await expect(page.locator('body')).not.toContainText('Email: ada@example.com');
+
+    await review
+      .getByRole('textbox', { name: 'Step 1' })
+      .fill('Fill in the name Ada and the email ada@example.com');
+    await review.getByRole('button', { name: 'Remove step 2' }).click();
+    await expect(steps).toHaveCount(2);
+    await review.getByRole('button', { name: 'Add a step' }).click();
+    await expect(review.getByRole('textbox', { name: 'Step 3' })).toBeFocused();
+    await panel.keyboard.type('Tell me the plan I signed up for');
+    // Enter in a step doesn't run the plan.
+    await panel.keyboard.press('Enter');
+    await expect(review).toBeVisible();
+
+    const before = llm.requests.length;
+    await review.getByRole('button', { name: 'Run plan' }).click();
+    const { reply } = await finishTask(panel, { confirm: 'allow' });
+    await expect(page.locator('body')).toContainText(
+      'Email: ada@example.com · Country: Japan · Plan: pro · Newsletter: yes',
+    );
+    const sent = JSON.stringify(llm.requests.slice(before).map((request) => request.body));
+    expect(sent).toContain(
+      'the plan for this request, which the user reviewed, edited and approved',
+    );
+    expect(sent).toContain(
+      '1. Fill in the name Ada and the email ada@example.com\\n2. Create the account (asks you first)\\n3. Tell me the plan I signed up for',
+    );
+    const plan = reply.getByTestId('plan');
+    await expect(plan).toHaveAttribute('data-state', 'running');
+    await expect(plan.locator('li[data-progress="done"]')).toHaveCount(3);
+    await expect(reply.locator('.text')).toContainText('signed up as Ada');
+    // The planning tools stay out of the step log.
+    await expect(reply.getByTestId('activity')).not.toContainText(['Write a plan']);
+  });
+
+  test('cancelling the plan does nothing on the page', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    await setMockModel(serviceWorker, llm);
+    await serviceWorker.evaluate(async () => {
+      const { settings } = await browser.storage.local.get('settings');
+      const next = settings as { agent: { planFirst: boolean } };
+      next.agent.planFirst = true;
+      await browser.storage.local.set({ settings: next });
+    });
+    const { page, panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url(signup.start),
+    );
+    await sendTask(panel, signup.prompt);
+    const review = panel.getByTestId('plan-review');
+    await review.getByRole('button', { name: 'Cancel' }).click();
+    const reply = panel.getByTestId('message').last();
+    await expect(reply).toHaveAttribute('data-status', 'done');
+    await expect(reply.locator('.text')).toHaveText(
+      'Plan cancelled. Nothing was done on the page.',
+    );
+    await expect(reply.getByTestId('plan')).toHaveAttribute('data-state', 'cancelled');
+    await expect(reply.getByRole('button', { name: 'Save as workflow' })).toHaveCount(0);
+    await expect(page.locator('body')).not.toContainText('Email: ada@example.com');
   });
 });
 
@@ -770,6 +941,64 @@ test.describe('accessibility', () => {
     await expect(reply.getByTestId('saved-as')).toBeVisible();
     await panel.getByRole('button', { name: 'Saved workflows' }).click();
     await expect(panel.getByTestId('workflow')).toBeVisible();
+    expect(await axeViolations(panel)).toEqual([]);
+  });
+
+  test('fill-in values pass axe checks when saving and running', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    await setMockModel(serviceWorker, llm);
+    const { panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url('react-form.html'),
+    );
+    await sendTask(panel, signup.prompt);
+    const { reply } = await finishTask(panel, { confirm: 'allow' });
+    await reply.getByRole('button', { name: 'Save as workflow' }).click();
+    const form = reply.getByTestId('save-workflow');
+    await form
+      .getByTestId('save-step')
+      .nth(1)
+      .getByRole('checkbox', { name: 'Ask each time' })
+      .check();
+    expect(await axeViolations(panel)).toEqual([]);
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(reply.getByTestId('saved-as')).toBeVisible();
+    await panel.getByRole('button', { name: 'Saved workflows' }).click();
+    await panel.getByTestId('workflow').getByRole('button', { name: /^Run / }).click();
+    await expect(panel.getByTestId('fill-in')).toBeVisible();
+    expect(await axeViolations(panel)).toEqual([]);
+    // Escape closes the form without running.
+    await panel.keyboard.press('Escape');
+    await expect(panel.getByTestId('fill-in')).toHaveCount(0);
+  });
+
+  test('reviewing a plan passes axe checks', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    await setMockModel(serviceWorker, llm);
+    const { panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url(signup.start),
+    );
+    await panel.getByRole('button', { name: 'Plan first' }).click();
+    await sendTask(panel, signup.prompt);
+    await expect(panel.getByTestId('plan-review')).toBeVisible();
+    expect(await axeViolations(panel)).toEqual([]);
+    await panel.getByRole('button', { name: 'Run plan' }).click();
+    await finishTask(panel, { confirm: 'allow' });
     expect(await axeViolations(panel)).toEqual([]);
   });
 

@@ -5,7 +5,13 @@
  * stops it. The loop owns the message list, so it can save a checkpoint after
  * every step and drop stale page content before each call.
  */
-import { type LanguageModel, type LanguageModelUsage, type ModelMessage, streamText } from 'ai';
+import {
+  type LanguageModel,
+  type LanguageModelUsage,
+  type ModelMessage,
+  streamText,
+  type ToolSet,
+} from 'ai';
 import type { ChatMessage } from '@/chat/types';
 import { isStopped, type RunControl, stopped } from './control';
 import { GUARD_WARNING, LoopGuard } from './guard';
@@ -36,7 +42,7 @@ export interface AgentEvents {
   onUsage?(usage: LanguageModelUsage): void;
 }
 
-export type AgentStatus = 'answered' | 'done' | 'step-limit' | 'stuck';
+export type AgentStatus = 'answered' | 'done' | 'step-limit' | 'stuck' | 'planned';
 
 export interface AgentOutcome {
   status: AgentStatus;
@@ -45,6 +51,8 @@ export interface AgentOutcome {
   success?: boolean;
   /** Structured results from `done`. */
   table?: ResultTable;
+  /** The proposed plan, when planning ended with one (status 'planned'). */
+  plan?: string[];
   steps: number;
 }
 
@@ -59,6 +67,14 @@ export interface RunAgentOptions {
   maxSteps?: number;
   /** Added after the user's latest message, labelled as from Tabnaut (e.g. a workflow's progress). */
   taskNote?: string;
+  /** A different system prompt (planning uses its own). */
+  system?: string;
+  /** Offer only these of the agent's tools (planning only reads). */
+  onlyTools?: readonly string[];
+  /** Tools added for this run, such as the plan's tools. */
+  extraTools?: ToolSet;
+  /** Checked after each step: an outcome ends the run (planning ends once there's a plan). */
+  endWhen?: (steps: number) => AgentOutcome | null;
 }
 
 /** Converts finished chat history into model messages. Failed or empty turns are skipped. */
@@ -115,6 +131,10 @@ export async function runAgent({
   resume,
   maxSteps = MAX_STEPS,
   taskNote,
+  system = SYSTEM_PROMPT,
+  onlyTools,
+  extraTools,
+  endWhen,
 }: RunAgentOptions): Promise<AgentOutcome> {
   let messages: ModelMessage[] = resume
     ? [...resume.messages, { role: 'user', content: RESUME_NOTE }]
@@ -127,7 +147,7 @@ export async function runAgent({
   let answer = '';
   const failed = new Set<string>();
 
-  const tools = agentTools(host, {
+  const allTools: ToolSet = agentTools(host, {
     beforeStep: () => control.gate(),
     afterStep: (tool, input, result: HostResult, callId) => {
       if (result.ok === false) failed.add(callId);
@@ -147,6 +167,12 @@ export async function runAgent({
       return error instanceof Error ? error.message : String(error);
     },
   });
+  const tools: ToolSet = {
+    ...(onlyTools
+      ? Object.fromEntries(Object.entries(allTools).filter(([name]) => onlyTools.includes(name)))
+      : allTools),
+    ...extraTools,
+  };
 
   for (;;) {
     await control.gate();
@@ -161,7 +187,7 @@ export async function runAgent({
 
     const result = streamText({
       model,
-      system: SYSTEM_PROMPT,
+      system,
       messages: pruneOldPages(messages),
       tools,
       toolChoice: 'auto',
@@ -237,6 +263,8 @@ export async function runAgent({
         steps,
       };
     }
+    const ended = endWhen?.(steps);
+    if (ended) return ended;
     if (stuck) return { status: 'stuck', text: STUCK_MESSAGE, steps };
     if (!calledTools) return { status: 'answered', text: answer, steps };
   }

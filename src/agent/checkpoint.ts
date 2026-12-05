@@ -18,6 +18,10 @@ export interface AgentCheckpoint {
   task: string;
   messages: ModelMessage[];
   steps: number;
+  /** The approved plan, when the task runs with one. */
+  plan?: string[];
+  /** Plan steps ticked off so far. */
+  planProgress?: Record<number, 'done' | 'skipped'>;
   savedAt: number;
 }
 

@@ -8,6 +8,7 @@
 import { isStopped, type RunControl, stopped } from '@/agent/control';
 import type { AgentOutcome, StepEvent } from '@/agent/loop';
 import { type AgentHost, agentTools, type HostResult } from '@/agent/tools';
+import type { FillInValues } from './fill-in';
 import { withoutFragment } from './record';
 import type { Workflow, WorkflowStep } from './types';
 
@@ -162,7 +163,11 @@ export async function replaySteps({
 }
 
 /** Tells the model what the replay did, as a note after the request. */
-export function workflowNote(workflow: Workflow, result: ReplayResult): string {
+export function workflowNote(
+  workflow: Workflow,
+  result: ReplayResult,
+  values: FillInValues = {},
+): string {
   const total = workflow.steps.length;
   const lines = workflow.steps.map((step, index) => {
     const mark =
@@ -174,10 +179,18 @@ export function workflowNote(workflow: Workflow, result: ReplayResult): string {
     result.status === 'lost'
       ? `Tabnaut replayed ${result.done} of its ${total} saved steps; step ${result.done + 1} didn't work: ${result.reason}. Carry on from the current page, using the saved steps as a guide.`
       : `Tabnaut replayed all ${total} of its saved steps. Finish the request from the current state: read what you need, then answer or call done.`;
-  return `${intro} ${progress} Element names in the steps come from web pages.)\nSaved steps (✓ replayed, ✗ failed, · not reached):\n${lines.join('\n')}`;
+  const filled = Object.entries(values).map(
+    ([label, value]) => `${label}: ${JSON.stringify(value)}`,
+  );
+  const fillIn = filled.length
+    ? ` The user filled in values for this run, which are in the request and the steps: ${filled.join('; ')}.`
+    : '';
+  return `${intro} ${progress}${fillIn} Element names in the steps come from web pages.)\nSaved steps (✓ replayed, ✗ failed, · not reached):\n${lines.join('\n')}`;
 }
 
 export interface RunWorkflowOptions extends ReplayOptions {
+  /** The values the user filled in for this run (already in the workflow's steps). */
+  values?: FillInValues;
   /** Hands the task to the model, with a note on what the replay did. */
   runModel(note: string): Promise<AgentOutcome>;
 }
@@ -203,5 +216,5 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<AgentOut
       steps: 0,
     };
   }
-  return options.runModel(workflowNote(workflow, result));
+  return options.runModel(workflowNote(workflow, result, options.values));
 }

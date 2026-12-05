@@ -29,6 +29,16 @@ export interface ChatMessage {
   savedAs?: string;
   /** User messages: the saved workflow this request ran. */
   workflow?: string;
+  /** A plan written before the task acted: under review, then followed. */
+  plan?: ChatPlan;
+}
+
+export interface ChatPlan {
+  steps: string[];
+  /** Waiting for the user, being followed, or turned down. */
+  state: 'review' | 'running' | 'cancelled';
+  /** Steps the model ticked off, by step number from 1. */
+  progress?: Record<number, 'done' | 'skipped'>;
 }
 
 /** Something the assistant did during a turn, shown above its reply. */

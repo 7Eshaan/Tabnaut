@@ -6,6 +6,15 @@ All notable changes to Tabnaut. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Plan first**, a switch in the message box: for longer tasks, Tabnaut reads the page and writes
+  a short plan before it acts. Edit, add or remove steps, then run it or cancel. The task ticks
+  steps off as it goes, and risky steps still ask first. Off by default.
+- **Ask each time** for a saved workflow's typing steps: when saving, mark a value such as an email
+  to be filled in on each run instead of saved. *Run* asks for it first, and the workflow types it.
+  Where the request had the typed text, the saved request gets the value's name instead.
+
 ## [0.3.1] - 2026-12-05
 
 ### Added

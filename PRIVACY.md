@@ -1,7 +1,8 @@
 # Tabnaut privacy policy
 
 **Effective:** 5 December 2026. Applies to Tabnaut 0.1.0 and later, in Chrome and Firefox. The
-parts on saved workflows and site tools apply from 0.2.0, the first release that has them.
+parts on saved workflows and site tools apply from 0.2.0, the first release that has them, and
+the parts on plans and fill-in values from the first release after 0.3.1.
 
 Tabnaut is a browser extension that carries out tasks on web pages using an AI model **you**
 choose. It has no server of its own and no accounts. Nobody behind Tabnaut can see what you do with
@@ -16,7 +17,9 @@ it.
 | A screenshot of the page | Only if you ask for one in the panel's page inspector | Stays in the panel; it isn't sent anywhere |
 | Your API key | When you enter it in Settings | Stored in the browser; sent only to the provider it belongs to, as that provider requires |
 | Settings (provider, model, address, prices, options) | When you change them | Stored in the browser; never sent anywhere |
-| Saved workflows: the request, the address it started on, and its steps, including the text it typed and the names of the elements it used | When you choose *Save as workflow* | Stored in the browser; never sent anywhere. When you run one, it works like any task: the model provider sees it only if the model is needed to finish |
+| Saved workflows: the request, the address it started on, and its steps, including the text it typed (except for steps marked *Ask each time*) and the names of the elements it used | When you choose *Save as workflow* | Stored in the browser; never sent anywhere. When you run one, it works like any task: the model provider sees it only if the model is needed to finish |
+| Values you fill in when running a workflow that asks for them | When you run it | Typed into the page by the workflow, and shown in that run's conversation. Not saved with the workflow. The model provider sees them only if the model is needed to finish |
+| A plan, when *Plan first* is on | While a task is planned and run | To the model provider you configured, with your request, and shown in the panel |
 | Arguments for a site's own tools (WebMCP) | When the model uses a tool the page offers | To that page, which may send them to its site, as with a form. Arguments carrying information from another site need your OK first |
 
 The model provider is the company or server you pick in Settings: for example Anthropic, OpenAI,
@@ -44,8 +47,9 @@ redirects. All connections to hosted providers use HTTPS.
   encrypted: anyone with access to your browser profile can read it, as with saved site data. Use a
   key you can revoke, and set a spending limit with your provider.
 - **Saved workflows** are kept in local extension storage too, on this device only. They include
-  the text a task typed (for example a name or email address), so they'll type it again when run.
-  Delete one from the *Saved workflows* list in the panel.
+  the text a task typed (for example a name or email address), so they'll type it again when run,
+  except for steps you marked *Ask each time*: for those, neither the typed text nor the values
+  you fill in later are saved. Delete one from the *Saved workflows* list in the panel.
 - **The current conversation and a running task's progress** are kept in session storage
   (`storage.session`), which lives in memory and is cleared when the browser closes.
 - **Site access** is a browser permission you grant one site at a time, including the address of a

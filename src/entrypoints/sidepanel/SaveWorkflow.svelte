@@ -1,5 +1,6 @@
 <script lang="ts">
 import { tick } from 'svelte';
+import { canAsk, cleanLabel, suggestLabel, withAsks } from '@/workflows/fill-in';
 import { WORKFLOW_LIMITS, type WorkflowDraft } from '@/workflows/types';
 
 let {
@@ -8,15 +9,40 @@ let {
   oncancel,
 }: {
   draft: WorkflowDraft;
-  onsave: (name: string) => void;
+  /** `asks`: the typing steps to ask for on each run, by index, with their labels. */
+  onsave: (name: string, asks: Record<number, string>) => void;
   oncancel: () => void;
 } = $props();
 
-const suggested = (() => {
-  const line = draft.prompt.replace(/\s+/g, ' ').trim();
+function suggest(prompt: string): string {
+  const line = prompt.replace(/\s+/g, ' ').trim();
   return line.length > 48 ? `${line.slice(0, 47)}…` : line;
-})();
-let name = $state(suggested);
+}
+let name = $state((() => suggest(draft.prompt))());
+/** The user changed the name, so it no longer follows the request. */
+let named = false;
+// Typing steps the user wants asked for on each run, and what to call each value.
+let asking = $state<Record<number, boolean>>({});
+let labels = $state<Record<number, string>>(
+  (() =>
+    Object.fromEntries(
+      draft.steps.flatMap((step, index) => (canAsk(step) ? [[index, suggestLabel(step)]] : [])),
+    ))(),
+);
+const asks = $derived(
+  Object.fromEntries(
+    Object.entries(labels)
+      .filter(([index]) => asking[Number(index)])
+      .map(([index, label]) => [Number(index), cleanLabel(label)]),
+  ) as Record<number, string>,
+);
+const valid = $derived(Object.values(asks).every(Boolean));
+
+// Until the user names it, the name follows the request, with `{Label}` for values asked for.
+$effect(() => {
+  const suggestion = suggest(withAsks(draft, asks).prompt);
+  if (!named) name = suggestion;
+});
 let field = $state<HTMLInputElement>();
 
 $effect(() => {
@@ -29,7 +55,7 @@ $effect(() => {
 function submit(event: SubmitEvent) {
   event.preventDefault();
   const trimmed = name.trim();
-  if (trimmed) onsave(trimmed.slice(0, WORKFLOW_LIMITS.name));
+  if (trimmed && valid) onsave(trimmed.slice(0, WORKFLOW_LIMITS.name), asks);
 }
 
 function onkeydown(event: KeyboardEvent) {
@@ -48,6 +74,7 @@ function onkeydown(event: KeyboardEvent) {
     bind:this={field}
     bind:value={name}
     maxlength={WORKFLOW_LIMITS.name}
+    oninput={() => (named = true)}
     {onkeydown}
     required
   >
@@ -55,15 +82,41 @@ function onkeydown(event: KeyboardEvent) {
     {draft.steps.length} step{draft.steps.length === 1 ? '' : 's'} will run again in order, with the
     same checks and questions as this time{draft.finish === 'model'
       ? '. The model then reads the results and answers'
-      : ', without the model'}. The text it typed is saved too, on this device only.
+      : ', without the model'}. The text it typed is saved too, on this device only, unless you
+    choose <em>Ask each time</em>: then you fill it in when you run it, and it isn't saved.
   </p>
   <ol class="steps">
     {#each draft.steps as step, index (index)}
-      <li>{step.label}</li>
+      <li data-testid="save-step">
+        <span data-testid="save-step-label"
+          >{asks[index]
+            ? `Type {${asks[index]}} into ${step.target?.name ?? 'the field'}`
+            : step.label}</span
+        >
+        {#if canAsk(step)}
+          <span class="ask">
+            <label>
+              <input type="checkbox" bind:checked={asking[index]}>
+              Ask each time
+            </label>
+            {#if asking[index]}
+              <label class="ask-label">
+                <span>Name</span>
+                <input
+                  bind:value={labels[index]}
+                  maxlength={WORKFLOW_LIMITS.label}
+                  required
+                  aria-label="Name for the value in step {index + 1}"
+                >
+              </label>
+            {/if}
+          </span>
+        {/if}
+      </li>
     {/each}
   </ol>
   <div class="actions">
-    <button class="primary" type="submit" disabled={!name.trim()}>Save</button>
+    <button class="primary" type="submit" disabled={!name.trim() || !valid}>Save</button>
     <button type="button" onclick={oncancel}>Cancel</button>
   </div>
 </form>
@@ -94,7 +147,7 @@ label {
 .steps {
   margin: var(--s-1) 0 0;
   padding: var(--s-2) var(--s-3) var(--s-2) var(--s-6);
-  max-height: 160px;
+  max-height: 240px;
   overflow: auto;
   font-size: var(--t-small);
   line-height: 1.5;
@@ -103,7 +156,33 @@ label {
 }
 
 .steps li + li {
-  margin-top: 2px;
+  margin-top: var(--s-1);
+}
+
+.ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-3);
+  margin: var(--s-1) 0 var(--s-1);
+}
+
+.ask label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.ask-label {
+  flex: 1;
+  min-width: 140px;
+}
+
+.ask-label input {
+  min-height: 32px;
+  padding: var(--s-1) var(--s-2);
 }
 
 .actions {

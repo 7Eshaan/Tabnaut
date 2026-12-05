@@ -27,6 +27,13 @@ export interface MockLlmServer {
 
 export const MOCK_MODELS = ['mock-model', 'mock-model-large'];
 
+/** The plan the mock model proposes when asked to plan first. */
+export const MOCK_PLAN = [
+  'Fill in the name and email',
+  'Choose Japan, the Pro plan and the newsletter',
+  'Create the account (asks you first)',
+];
+
 function lastUserText(body: ChatRequest): string {
   const user = [...body.messages].reverse().find((m) => m.role === 'user');
   if (typeof user?.content === 'string') return user.content;
@@ -104,11 +111,28 @@ function scriptedStep(body: ChatRequest, vars: Record<string, string>): Reply | 
   });
   if (!script) return null;
   const after = body.messages.slice(start + 1);
+  // Plan ticks aren't script steps.
+  const progressCalls = (message: (typeof after)[number]) =>
+    JSON.stringify(message.tool_calls ?? []).includes('"plan_progress"');
   const taken = after.filter(
-    (message) => message.role === 'assistant' && message.tool_calls?.length,
+    (message) =>
+      message.role === 'assistant' && message.tool_calls?.length && !progressCalls(message),
   ).length;
   const step = script[taken];
   if (!step) return { text: 'All done.' };
+  // With an approved plan, tick every step off before finishing.
+  if (step.tool === 'done' && body.tools?.some((tool) => tool.function?.name === 'plan_progress')) {
+    const request = contentText(body.messages[start]?.content);
+    const planned = request.split('approved.')[1]?.match(/(?:\\n|\n)\d+\. /g)?.length ?? 0;
+    const ticked = after.filter(
+      (message) => message.role === 'assistant' && progressCalls(message),
+    ).length;
+    if (ticked < planned) {
+      return {
+        toolCall: call('plan_progress', { step: ticked + 1, status: 'done' }, 100 + ticked),
+      };
+    }
+  }
   const page = [...after]
     .reverse()
     .map((message) => contentText(message.content))
@@ -133,6 +157,13 @@ function scriptedStep(body: ChatRequest, vars: Record<string, string>): Reply | 
  * page", and answer from tool results.
  */
 function reply(body: ChatRequest, vars: Record<string, string> = {}): Reply {
+  // Planning: read the page once, then propose a plan.
+  if (body.tools?.some((tool) => tool.function?.name === 'propose_plan')) {
+    const read = body.messages.some((message) => message.role === 'tool');
+    return read
+      ? { toolCall: call('propose_plan', { steps: MOCK_PLAN }, 1) }
+      : { toolCall: call('read_page', { mode: 'elements' }, 0) };
+  }
   const scripted = scriptedStep(body, vars);
   if (scripted) return scripted;
   const tools = new Set(body.tools?.map((tool) => tool.function?.name));

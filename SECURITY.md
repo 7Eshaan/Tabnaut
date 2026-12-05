@@ -137,7 +137,15 @@ the model's: site access, the policy above, data tracking and confirmations. Say
 workflow. Elements are found again by role and name in a fresh read of the page, never by a stored
 ID, and if one isn't there the model takes over rather than guessing. The model is told which
 steps were replayed, in a note marked as added by Tabnaut, with element names marked as coming
-from web pages.
+from web pages. Values you fill in for a run count as your own words, like a message.
+
+Plans don't skip any of it either. With *Plan first* on, the model can only read the page and ask
+you questions while it plans; it can't click, type or navigate. The plan is written after reading
+pages, so a page could try to steer it, which is why you see and edit it before anything happens.
+The approved plan goes to the model in a note marked as added by Tabnaut, which says it doesn't
+change the safety rules, and every step it leads to gets the same checks and confirmations as any
+other. Text in the plan isn't counted as yours for the cross-site check, even after you edit it:
+details you want used belong in your request.
 
 ### 5. Checks at every step
 
@@ -219,9 +227,9 @@ Honest gaps, roughly in order of importance:
   Only the site's own code can do this, and that code can already act on its own pages without
   Tabnaut, so the hint doesn't let one site reach another. Data from other sites in the arguments
   is still checked.
-- **Saved workflows replay typed text as it was saved.** If a task typed something it read on
-  another site, the replay types it again; the cross-site check applies to what the replay itself
-  has seen.
+- **Saved workflows replay typed text as it was saved**, except for steps that ask for a value on
+  each run. If a task typed something it read on another site, the replay types it again; the
+  cross-site check applies to what the replay itself has seen.
 - **No injection classifier yet.** Model susceptibility is measured in the evaluation phase, with
   real models.
 

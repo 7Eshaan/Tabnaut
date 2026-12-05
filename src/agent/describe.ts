@@ -90,6 +90,10 @@ export function describeStep(
       return `Close tab ${Number(input.tab ?? 0)}`;
     case 'use_site_tool':
       return `Use the site tool "${String(input.name ?? '')}"`;
+    case 'propose_plan':
+      return 'Write a plan';
+    case 'plan_progress':
+      return `Mark plan step ${Number(input.step ?? 0)} ${input.status === 'skipped' ? 'skipped' : 'done'}`;
     case 'done':
       return 'Finish';
     default:

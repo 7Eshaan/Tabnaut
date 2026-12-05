@@ -26,19 +26,37 @@ export type ReplayedTool = (typeof REPLAYED_TOOLS)[number];
 /** Tools that gather information: a task that used them needs the model to finish. */
 export const GATHERING_TOOLS = new Set(['note', 'extract']);
 
-export const WORKFLOW_LIMITS = { workflows: 50, steps: 100, name: 80, prompt: 4000 } as const;
+export const WORKFLOW_LIMITS = {
+  workflows: 50,
+  steps: 100,
+  name: 80,
+  prompt: 4000,
+  /** A fill-in value's name, such as "Email". */
+  label: 40,
+  /** A value filled in for a run. */
+  value: 1000,
+} as const;
 
 const target = z.object({ name: z.string().min(1).max(400), nth: z.number().int().min(0) });
 
-export const workflowStepSchema = z.object({
-  tool: z.enum(REPLAYED_TOOLS),
-  /** The step's element, when it has one. */
-  target: target.optional(),
-  /** The tool's other arguments (never the element ID). */
-  input: z.record(z.string(), z.unknown()),
-  /** As the step log showed it. */
-  label: z.string().max(400),
-});
+export const workflowStepSchema = z
+  .object({
+    tool: z.enum(REPLAYED_TOOLS),
+    /** The step's element, when it has one. */
+    target: target.optional(),
+    /** The tool's other arguments (never the element ID). */
+    input: z.record(z.string(), z.unknown()),
+    /** As the step log showed it. */
+    label: z.string().max(400),
+    /**
+     * A fill-in value: the text is asked for on each run instead of saved
+     * (`input.text` is empty). Steps with the same label share one value.
+     */
+    ask: z.object({ label: z.string().trim().min(1).max(WORKFLOW_LIMITS.label) }).optional(),
+  })
+  .refine((step) => !step.ask || (step.tool === 'type' && step.input.text === ''), {
+    message: 'Only a typing step can ask for its text, and then saves none',
+  });
 
 export const workflowSchema = z.object({
   version: z.literal(1),

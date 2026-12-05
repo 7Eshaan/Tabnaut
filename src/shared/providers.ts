@@ -96,8 +96,10 @@ export const settingsSchema = z.object({
       trustedInput: z.boolean().default(false),
       /** Ask before risky steps only (the default), or before every step. */
       approval: z.enum(['risky', 'every']).default('risky'),
+      /** Write a plan for the user to review and edit before a task acts. */
+      planFirst: z.boolean().default(false),
     })
-    .default({ trustedInput: false, approval: 'risky' }),
+    .default({ trustedInput: false, approval: 'risky', planFirst: false }),
 });
 export type Settings = z.infer<typeof settingsSchema>;
 
