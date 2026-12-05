@@ -9,7 +9,7 @@ import { type LanguageModel, type LanguageModelUsage, type ModelMessage, streamT
 import type { ChatMessage } from '@/chat/types';
 import { isStopped, type RunControl, stopped } from './control';
 import { GUARD_WARNING, LoopGuard } from './guard';
-import { RESUME_NOTE, SYSTEM_PROMPT, TAKEOVER_NOTE } from './prompt';
+import { RESUME_NOTE, SYSTEM_PROMPT, TABS_NOTE, TAKEOVER_NOTE } from './prompt';
 import { pruneOldPages } from './prune';
 import { type AgentHost, agentTools, type HostResult, type ResultTable } from './tools';
 
@@ -73,6 +73,32 @@ export function stepLimitMessage(steps: number): string {
   return `I stopped after ${steps} steps, the limit for one request. Say “continue” to keep going.`;
 }
 
+/**
+ * Adds the task's tabs after the user's latest message, so "this page" has a
+ * meaning: without it, a model may search the web or ask which site the user
+ * means. The list is list_tabs' (titles quoted and labelled as from the page).
+ */
+export async function withTabs(
+  messages: ModelMessage[],
+  host: Pick<AgentHost, 'listTabs'>,
+): Promise<ModelMessage[]> {
+  const last = messages.length - 1;
+  const message = messages[last];
+  if (message?.role !== 'user' || typeof message.content !== 'string') return messages;
+  const tabs = await host.listTabs().catch(() => null);
+  if (!tabs || tabs.ok === false) return messages;
+  return [
+    ...messages.slice(0, last),
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: message.content },
+        { type: 'text', text: `${TABS_NOTE}\n${tabs.text}` },
+      ],
+    },
+  ];
+}
+
 export async function runAgent({
   model,
   history,
@@ -84,7 +110,7 @@ export async function runAgent({
 }: RunAgentOptions): Promise<AgentOutcome> {
   let messages: ModelMessage[] = resume
     ? [...resume.messages, { role: 'user', content: RESUME_NOTE }]
-    : toModelMessages(history);
+    : await withTabs(toModelMessages(history), host);
   let steps = resume?.steps ?? 0;
   const startSteps = steps;
   const guard = new LoopGuard();

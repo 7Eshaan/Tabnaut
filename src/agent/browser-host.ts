@@ -5,7 +5,7 @@
  */
 import { type PageActor, waitForLoad } from '@/page/act-page';
 import type { PageReader } from '@/page/read-page';
-import { accessFor, type PageAccess } from '@/page/site-access';
+import { accessFor, type PageAccess, siteKey } from '@/page/site-access';
 import { groupTabs } from '@/page/tab-group';
 import { MAX_VISITS } from '@/perception/collect';
 import {
@@ -167,6 +167,8 @@ export class BrowserHost implements AgentHost {
   readonly #lines = new Map<number, Map<number, string>>();
   /** Steps the user declined in this task, so the agent can't keep asking. */
   readonly #declined = new Set<string>();
+  /** Sites the user wouldn't let Tabnaut use in this task (see siteKey). */
+  readonly #refused = new Set<string>();
   #group: number | null = null;
 
   constructor(options: BrowserHostOptions) {
@@ -215,15 +217,48 @@ export class BrowserHost implements AgentHost {
       throw new HostError(`Tabnaut can't use this page: ${access.reason} Open a regular web page.`);
     }
     if (access.state === 'no-tab') throw new HostError('There is no page open in the tab.');
+    // Also when the site is allowed: it may be another name for a site the user refused.
+    if (this.#refused.has(siteKey(access.url))) {
+      throw new HostError(this.#refusedText(access.host));
+    }
     if (access.state === 'needs-permission') {
       const granted = await control.race(this.#o.requestAccess(access));
       if (!granted) {
+        this.#refused.add(siteKey(access.url));
         throw new HostError(
           `The user didn't allow Tabnaut on ${access.host}. Ask them how to continue, or finish.`,
         );
       }
     }
     await this.#o.actor.working(tabId, control.state === 'running' ? 'working' : 'paused');
+  }
+
+  #refusedText(host: string): string {
+    return `The user already said no to Tabnaut on ${host} (or another name for the same site) in this task. Don't try to reach it another way; ask them how to continue, or finish.`;
+  }
+
+  /**
+   * Asks for access to a site before going there, so that a "no" leaves the
+   * tab where it was. Returns a tool result when the site can't be used.
+   */
+  async #accessBeforeOpening(url: URL): Promise<HostResult | null> {
+    if (this.#refused.has(siteKey(url.href))) {
+      return { ok: false, changed: false, text: this.#refusedText(url.host) };
+    }
+    const access = await accessFor(
+      { id: this.tabId, url: url.href },
+      this.#o.browserName,
+      browser.permissions,
+    );
+    if (access.state !== 'needs-permission') return null;
+    const granted = await this.#o.control.race(this.#o.requestAccess(access));
+    if (granted) return null;
+    this.#refused.add(siteKey(url.href));
+    return {
+      ok: false,
+      changed: false,
+      text: `The user didn't allow Tabnaut on ${access.host}, so the tab stayed where it was. Ask them how to continue, or finish.`,
+    };
   }
 
   /** Notes what a site showed the agent, to trace data later. */
@@ -388,6 +423,8 @@ export class BrowserHost implements AgentHost {
   async navigate(url: string): Promise<HostResult> {
     const parsed = await this.#checkAddress(url, (host) => `Open ${host}`);
     if (!(parsed instanceof URL)) return parsed;
+    const refused = await this.#accessBeforeOpening(parsed);
+    if (refused) return refused;
     await this.#o.control.race(this.#o.actor.navigate(this.tabId, parsed.href));
     await this.#ensureAccess();
     const page = await this.#page();
@@ -463,6 +500,8 @@ export class BrowserHost implements AgentHost {
     }
     const parsed = await this.#checkAddress(url, (host) => `Open ${host} in a new tab`);
     if (!(parsed instanceof URL)) return parsed;
+    const refused = await this.#accessBeforeOpening(parsed);
+    if (refused) return refused;
     const { control } = this.#o;
     // New tabs open next to the task's first tab, in its window.
     const anchor = await browser.tabs

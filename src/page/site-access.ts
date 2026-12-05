@@ -24,6 +24,27 @@ export function originPattern(url: string): string | null {
   return `${parsed.protocol}//${parsed.hostname}/*`;
 }
 
+/**
+ * The site a refusal applies to: the host name, except that every name for
+ * this computer (localhost, 127.x.x.x, [::1], *.localhost) is one site, since
+ * they reach the same servers. Ports don't count, as with permissions.
+ */
+export function siteKey(url: string): string {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return url;
+  }
+  const loopback =
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    /^127(\.\d{1,3}){3}$/.test(host) ||
+    host === '[::1]' ||
+    host === '::1';
+  return loopback ? 'this computer (localhost)' : host;
+}
+
 export function hostOf(url: string): string {
   try {
     const parsed = new URL(url);

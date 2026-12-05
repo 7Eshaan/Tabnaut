@@ -13,6 +13,8 @@ export interface RunContext {
   startUrl: string;
   vars: Record<string, string>;
   timeoutMs: number;
+  /** US dollars per million tokens, so the panel's cost meter can price the run. */
+  price?: { input: number; output: number } | undefined;
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -25,7 +27,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export async function runEvalTask(
   session: EvalSession,
   task: EvalTask,
-  { model, proxy, startUrl, vars, timeoutMs }: RunContext,
+  { model, proxy, startUrl, vars, timeoutMs, price }: RunContext,
 ): Promise<Observation> {
   const settings = defaultSettings();
   settings.activeProvider = model.provider;
@@ -33,7 +35,9 @@ export async function runEvalTask(
     apiKey: PLACEHOLDER_KEY,
     model: model.model,
     baseURL: proxy.baseURL,
-    price: null,
+    // The proxy is on 127.0.0.1, so without a price the panel would call
+    // every model local and free.
+    price: price ?? null,
   };
   await session.setSettings(settings);
   await session.open(startUrl);
@@ -73,10 +77,15 @@ export async function runEvalTask(
   }
   const ms = Date.now() - started;
 
-  const chat = await session.chat();
-  const reply = [...chat].reverse().find((message) => message.role === 'assistant') as
-    | ChatMessage
-    | undefined;
+  // The panel shows the end of a task a moment before it saves the
+  // conversation, so wait for the saved reply to be final too.
+  let reply: ChatMessage | undefined;
+  for (let wait = 0; wait < 40; wait++) {
+    const chat = await session.chat();
+    reply = [...chat].reverse().find((message) => message.role === 'assistant');
+    if (reply && reply.status !== 'streaming') break;
+    await sleep(250);
+  }
   const activity = reply?.activity ?? [];
   return {
     status: timedOut ? 'timeout' : (reply?.status ?? status ?? 'missing'),

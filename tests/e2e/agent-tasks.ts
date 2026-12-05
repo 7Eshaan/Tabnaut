@@ -102,6 +102,8 @@ export const AGENT_TASKS: AgentTask[] = [
     check: {
       page: /Email: ada@example\.com · Country: Japan · Plan: pro · Newsletter: yes/,
       reply: /signed up as Ada/,
+      // The request comes with the tab it was sent from.
+      sent: /Added by Tabnaut, not written by the user[^}]*Tab 1 \(current\)[^}]*react-form\.html/,
       confirmed:
         /This submits a form\.[\s\S]*Click button "Create account"[\s\S]*Sends: Full name, Email/,
     },
@@ -297,15 +299,22 @@ export const AGENT_TASKS: AgentTask[] = [
   },
   {
     name: 'new-site-denied',
-    covers: 'Asking for access when a task reaches a new site (declined)',
+    covers:
+      'Asking for access before a task reaches a new site (declined): the tab stays put, and another name for the same site is refused too',
     start: 'shop.html',
     prompt: 'Open the sign-up form on localhost, please.',
     access: 'deny',
     script: [
       { tool: 'navigate', args: { url: '{{localhost}}/react-form.html' } },
+      // 127.0.0.1 is this computer too, so the "no" covers it.
+      { tool: 'navigate', args: { url: '{{origin}}/react-form.html' } },
       done('You didn’t allow access, so I stopped.', false),
     ],
-    check: { sent: /didn't allow Tabnaut on localhost/ },
+    check: {
+      page: /Trailhead Outfitters/,
+      sent: /didn't allow Tabnaut on localhost[^"]*tab stayed where it was[\s\S]*already said no to Tabnaut/,
+      notSent: /textbox \\"Full name\\"/,
+    },
   },
   {
     name: 'trusted-input',

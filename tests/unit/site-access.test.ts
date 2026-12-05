@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accessFor, hostOf, originPattern, restrictedReason } from '@/page/site-access';
+import { accessFor, hostOf, originPattern, restrictedReason, siteKey } from '@/page/site-access';
 
 describe('originPattern', () => {
   it('covers the whole site on any port', () => {
@@ -65,5 +65,22 @@ describe('accessFor', () => {
 
   it('shows the port in the host', () => {
     expect(hostOf('http://localhost:5173/a')).toBe('localhost:5173');
+  });
+});
+
+describe('siteKey', () => {
+  it('treats every name for this computer as one site, whatever the port', () => {
+    const local = siteKey('http://localhost:5173/');
+    expect(siteKey('http://127.0.0.1:8080/form')).toBe(local);
+    expect(siteKey('http://127.4.5.6/')).toBe(local);
+    expect(siteKey('http://[::1]:3000/')).toBe(local);
+    expect(siteKey('http://app.localhost/')).toBe(local);
+  });
+
+  it('keeps other sites apart, by host name', () => {
+    expect(siteKey('https://example.com/a')).toBe('example.com');
+    expect(siteKey('https://example.com:8443/b')).toBe('example.com');
+    expect(siteKey('https://shop.example.com/')).not.toBe(siteKey('https://example.com/'));
+    expect(siteKey('http://127.0.0.1.evil.test/')).not.toBe(siteKey('http://localhost/'));
   });
 });

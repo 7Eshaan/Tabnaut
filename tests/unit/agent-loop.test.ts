@@ -3,7 +3,7 @@ import { RunControl } from '@/agent/control';
 import { GUARD_WARNING, REPEAT_STOP } from '@/agent/guard';
 import { runAgent, STUCK_MESSAGE, type StepEvent, stepLimitMessage } from '@/agent/loop';
 import { wrapPageContent } from '@/agent/page-content';
-import { RESUME_NOTE, SYSTEM_PROMPT, TAKEOVER_NOTE } from '@/agent/prompt';
+import { RESUME_NOTE, SYSTEM_PROMPT, TABS_NOTE, TAKEOVER_NOTE } from '@/agent/prompt';
 import type { AgentAction, AgentHost, HostResult } from '@/agent/tools';
 import type { ChatMessage } from '@/chat/types';
 import { type ScriptedStep, scriptedModel } from './helpers';
@@ -72,6 +72,25 @@ describe('runAgent', () => {
     expect(await promise).toEqual({ status: 'answered', text: 'Hello there.', steps: 1 });
     expect(streamed()).toBe('Hello there.');
     expect(model.doStreamCalls[0]?.prompt[0]).toEqual({ role: 'system', content: SYSTEM_PROMPT });
+  });
+
+  it('tells the model which tab the request came from, after the user’s words', async () => {
+    const { host } = fakeHost();
+    const { model, promise } = run([{ text: 'Hello there.' }], host);
+    await promise;
+    const user = model.doStreamCalls[0]?.prompt.at(-1);
+    expect(user?.role).toBe('user');
+    const text = JSON.stringify(user?.content);
+    expect(text).toContain(TABS_NOTE.slice(0, 40));
+    expect(text).toContain('Tab 1 (current): \\"A\\" https://a.example/');
+    expect(text.indexOf(TABS_NOTE.slice(0, 20))).toBeGreaterThan(text.indexOf('text'));
+  });
+
+  it('leaves the request alone when the tabs can’t be listed', async () => {
+    const { host } = fakeHost({ listTabs: async () => ({ ok: false, text: 'All closed.' }) });
+    const { model, promise } = run([{ text: 'Hello there.' }], host);
+    await promise;
+    expect(JSON.stringify(model.doStreamCalls[0]?.prompt)).not.toContain(TABS_NOTE.slice(0, 40));
   });
 
   it('reads, acts and finishes with a summary, checkpointing every step', async () => {

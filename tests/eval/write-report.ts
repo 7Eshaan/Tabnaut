@@ -6,7 +6,13 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type EvalResult, reportMarkdown, summaryTable, updateReadme } from './report.ts';
+import {
+  coverageNotes,
+  type EvalResult,
+  reportMarkdown,
+  summaryTable,
+  updateReadme,
+} from './report.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -34,7 +40,10 @@ export function writeReport(dirs: string[], publish = false): string | null {
     writeFileSync(join(root, 'EVALS.md'), markdown);
     const readmePath = join(root, 'README.md');
     const date = [...new Set(results.map((result) => result.run.slice(0, 10)))].join(', ');
-    const caption = `Measured ${date}, ${results.length} task runs. Details per task are in [EVALS.md](EVALS.md).`;
+    const caption = [
+      `Measured ${date}, ${results.length} task runs. Details per task are in [EVALS.md](EVALS.md).`,
+      ...coverageNotes(results),
+    ].join(' ');
     writeFileSync(
       readmePath,
       updateReadme(readFileSync(readmePath, 'utf8'), summaryTable(results), caption),

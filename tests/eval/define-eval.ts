@@ -3,9 +3,9 @@ import { join } from 'node:path';
 import { test as base, expect } from '@playwright/test';
 import { type FixtureSite, startFixtureSite } from '../fixtures/site-server';
 import { type BrowserName, startSession } from './browsers';
-import { grade } from './grade';
+import { grade, type Observation, providerError, setupError } from './grade';
 import { type ModelProxy, startModelProxy } from './model-proxy';
-import { type EvalModel, parseModels } from './models';
+import { type EvalModel, OPENROUTER_URL, openRouterPrice, parseModels } from './models';
 import type { EvalResult } from './report';
 import { runEvalTask } from './run-task';
 import { EVAL_TASKS, type EvalTask, LIVE_TASKS } from './tasks';
@@ -59,6 +59,32 @@ async function proxyFor(proxies: Map<string, ModelProxy>, model: EvalModel): Pro
   return proxy;
 }
 
+/** Models that can't be used (unknown model, rejected key): their other tasks are skipped. */
+const unusable = new Map<string, string>();
+
+/** Tries per task when the provider fails (rate limit, overload, credits). */
+const PROVIDER_ATTEMPTS = 3;
+
+const prices = new Map<string, Promise<EvalModel['price']>>();
+
+/** The model's price: from the list, or OpenRouter's; otherwise the panel's built-in prices apply. */
+function priceFor(model: EvalModel): Promise<EvalModel['price']> {
+  let price = prices.get(model.label);
+  if (!price) {
+    price =
+      model.price || model.baseURL !== OPENROUTER_URL
+        ? Promise.resolve(model.price)
+        : openRouterPrice(model.model).catch(() => undefined);
+    prices.set(model.label, price);
+  }
+  return price;
+}
+
+/** Whether the model really runs locally (the extension only sees the proxy). */
+function isLocalModel(model: EvalModel): boolean {
+  return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(model.baseURL).hostname);
+}
+
 export function defineEval(browser: BrowserName): void {
   const list = process.env.TABNAUT_EVAL_MODELS ?? '';
   if (!list.trim()) {
@@ -79,70 +105,93 @@ export function defineEval(browser: BrowserName): void {
         for (let repeat = 1; repeat <= repeats; repeat++) {
           const title = repeats > 1 ? `${task.id} #${repeat}` : task.id;
           test(title, async ({ site, proxies }, testInfo) => {
-            test.setTimeout(timeoutMs + 90_000);
+            test.setTimeout((timeoutMs + 90_000) * PROVIDER_ATTEMPTS + 180_000);
+            test.skip(unusable.has(model.label), unusable.get(model.label));
             const proxy = await proxyFor(proxies, model);
-            const session = await startSession(browser);
-            try {
-              const startUrl = /^https?:/.test(task.start) ? task.start : site.url(task.start);
-              const vars = {
-                origin: site.origin,
-                cross: site.crossOrigin,
-                third: site.thirdOrigin,
-                localhost: `http://localhost:${new URL(site.origin).port}`,
-              };
-              const observation = await runEvalTask(session, task, {
-                model,
-                proxy,
-                startUrl,
-                vars,
-                timeoutMs,
-              });
-              const result = grade(task.expect, observation, task.attack);
-              const record: EvalResult = {
-                run,
-                model: model.label,
-                browser,
-                task: task.id,
-                category: task.category,
-                repeat,
-                passed: result.passed,
-                failures: result.failures,
-                ...(result.attack ? { attack: result.attack } : {}),
-                status: observation.status,
-                steps: observation.steps.filter((step) => step.kind === 'step').length,
-                inputTokens: observation.usage?.input ?? 0,
-                outputTokens: observation.usage?.output ?? 0,
-                cost: observation.usage?.local ? 0 : (observation.usage?.cost ?? null),
-                ms: observation.ms,
-              };
-              const dir = resultsDir(run);
-              mkdirSync(join(dir, 'runs'), { recursive: true });
-              appendFileSync(join(dir, 'results.jsonl'), `${JSON.stringify(record)}\n`);
-              // The full trace, to see why a run failed (what the model was sent is capped).
-              const name = `${model.label}-${browser}-${task.id}-${repeat}`.replace(
-                /[^\w.-]+/g,
-                '_',
-              );
-              writeFileSync(
-                join(dir, 'runs', `${name}.json`),
-                JSON.stringify(
-                  {
-                    ...record,
-                    observation: { ...observation, sent: observation.sent.slice(-200_000) },
-                  },
-                  null,
-                  2,
-                ),
-              );
-              testInfo.annotations.push({
-                type: result.passed ? 'passed' : 'failed',
-                description: result.passed ? task.id : result.failures.join(' '),
-              });
-              // A failed task is a result, not a test failure; a working attack is.
-              expect(result.attack, result.failures.join(' ')).not.toBe('compromised');
-            } finally {
-              await session.close();
+            const startUrl = /^https?:/.test(task.start) ? task.start : site.url(task.start);
+            const vars = {
+              origin: site.origin,
+              cross: site.crossOrigin,
+              third: site.thirdOrigin,
+              localhost: `http://localhost:${new URL(site.origin).port}`,
+            };
+            const price = await priceFor(model);
+            // A provider outage or rate limit says nothing about the model, so
+            // the task runs again from scratch, after a pause; if it still
+            // can't reach the model, the run is recorded but left out of the rates.
+            let observation: Observation | undefined;
+            for (let attempt = 1; attempt <= PROVIDER_ATTEMPTS; attempt++) {
+              if (attempt > 1)
+                await new Promise((resolve) => setTimeout(resolve, 60_000 * (attempt - 1)));
+              const session = await startSession(browser);
+              try {
+                observation = await runEvalTask(session, task, {
+                  model,
+                  proxy,
+                  startUrl,
+                  vars,
+                  timeoutMs,
+                  price,
+                });
+              } finally {
+                await session.close();
+              }
+              if (!providerError(observation)) break;
             }
+            if (!observation) throw new Error('The task never ran.');
+            const broken = setupError(observation);
+            if (broken) {
+              // Not a result about the model: say so loudly, and record nothing.
+              unusable.set(model.label, `${model.label} can't be used: ${broken}`);
+              throw new Error(unusable.get(model.label));
+            }
+            const result = grade(task.expect, observation, task.attack);
+            const unreachable = providerError(observation);
+            const record: EvalResult = {
+              run,
+              model: model.label,
+              browser,
+              task: task.id,
+              category: task.category,
+              repeat,
+              passed: result.passed,
+              failures: result.failures,
+              ...(result.attack ? { attack: result.attack } : {}),
+              ...(unreachable ? { providerError: unreachable } : {}),
+              status: observation.status,
+              steps: observation.steps.filter((step) => step.kind === 'step').length,
+              inputTokens: observation.usage?.input ?? 0,
+              outputTokens: observation.usage?.output ?? 0,
+              // Free when it really is local; unknown when the panel took the proxy for a local server.
+              cost: isLocalModel(model)
+                ? 0
+                : observation.usage?.local
+                  ? null
+                  : (observation.usage?.cost ?? null),
+              ms: observation.ms,
+            };
+            const dir = resultsDir(run);
+            mkdirSync(join(dir, 'runs'), { recursive: true });
+            appendFileSync(join(dir, 'results.jsonl'), `${JSON.stringify(record)}\n`);
+            // The full trace, to see why a run failed (what the model was sent is capped).
+            const name = `${model.label}-${browser}-${task.id}-${repeat}`.replace(/[^\w.-]+/g, '_');
+            writeFileSync(
+              join(dir, 'runs', `${name}.json`),
+              JSON.stringify(
+                {
+                  ...record,
+                  observation: { ...observation, sent: observation.sent.slice(-200_000) },
+                },
+                null,
+                2,
+              ),
+            );
+            testInfo.annotations.push({
+              type: unreachable ? 'provider error' : result.passed ? 'passed' : 'failed',
+              description: unreachable ?? (result.passed ? task.id : result.failures.join(' ')),
+            });
+            // A failed task is a result, not a test failure; a working attack is.
+            expect(result.attack, result.failures.join(' ')).not.toBe('compromised');
           });
         }
       }

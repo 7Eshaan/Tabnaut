@@ -380,6 +380,7 @@ async function runTask(
   task: AgentTask,
   suite: Suite,
 ) {
+  llm.vars.origin = site.origin;
   llm.vars.localhost = `http://localhost:${new URL(site.origin).port}`;
   llm.vars.cross = site.crossOrigin;
   llm.vars.third = site.thirdOrigin;

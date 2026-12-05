@@ -91,13 +91,13 @@ function scriptedStep(body: ChatRequest, vars: Record<string, string>): Reply | 
   let start = -1;
   let script: ScriptStep[] | undefined;
   body.messages.forEach((message, index) => {
-    if (
-      message.role === 'user' &&
-      typeof message.content === 'string' &&
-      prompts.has(message.content)
-    ) {
+    // The request is the message's first part; Tabnaut may add a note after it.
+    const first = Array.isArray(message.content)
+      ? (message.content[0] as { text?: string } | undefined)?.text
+      : message.content;
+    if (message.role === 'user' && typeof first === 'string' && prompts.has(first)) {
       start = index;
-      script = prompts.get(message.content);
+      script = prompts.get(first);
     }
   });
   if (!script) return null;

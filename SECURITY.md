@@ -62,7 +62,10 @@ The layers that matter most live in code, outside the model's reach.
 ### 1. Least privilege
 
 - **No site access at install.** You allow sites one at a time from the panel
-  (`optional_host_permissions`). A task that reaches a new site stops and asks.
+  (`optional_host_permissions`). A task that reaches a new site stops and asks *before* going
+  there, so if you say no, the tab stays where it was. A "no" holds for the rest of the task,
+  including other names for the same site: `localhost`, `127.0.0.1` and `[::1]` all count as
+  this computer, and a different port is the same site.
 - **Injected only when needed.** The page script isn't a manifest content script. It runs in the
   extension's isolated world, where page scripts can't see or call it.
 - **No `debugger` permission** in the normal build. Trusted input is an opt-in build.
