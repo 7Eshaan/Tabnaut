@@ -32,6 +32,16 @@ describe('describeError', () => {
     expect(describeError(new TypeError('Failed to fetch'), local)).toMatch(/OLLAMA_ORIGINS/);
   });
 
+  it('points to the access prompt for a compatible provider on the internet', () => {
+    const remote = {
+      id: 'openai-compatible' as const,
+      baseURL: 'https://integrate.api.nvidia.com/v1',
+    };
+    expect(describeError(new TypeError('Failed to fetch'), remote)).toMatch(
+      /Couldn't reach integrate\.api\.nvidia\.com\..*Test connection, then Allow/,
+    );
+  });
+
   it('passes the guard message through', () => {
     expect(describeError(new BlockedRequestError('https://evil.test/'))).toMatch(/Blocked/);
   });

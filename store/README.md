@@ -80,7 +80,7 @@ a scripted demo model, so they're repeatable.
 | `tabs` | Reads the current tab's address and title to offer "Allow on this site", to tell the model which page the request is about, and to list and switch between the tabs a task uses. |
 | `tabGroups` | Puts the tabs a task opens into one tab group named "Tabnaut", so the user can see and close them together. |
 | `scripting` | Injects Tabnaut's bundled page reader into a page the user has allowed, to read it and perform the step the user asked for, and calls the tools that page offers to agents through the WebMCP standard. |
-| Host permission `<all_urls>` (optional) | Requested at runtime for one site at a time, when the user allows it; never at install. All-sites access is requested only if the user takes a page screenshot in the inspector. |
+| Host permission `<all_urls>` (optional) | Requested at runtime for one site at a time, when the user allows it; never at install. Also requested for the address of a model server the user configures, when that server doesn't allow browser requests on its own. All-sites access is requested only if the user takes a page screenshot in the inspector. |
 
 **Remote code:** No. All code is in the package. Model replies are treated as data (text, or a
 choice among Tabnaut's fixed tools); they're never run as code. When a page offers tools to agents

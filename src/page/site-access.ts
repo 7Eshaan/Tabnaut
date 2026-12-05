@@ -45,6 +45,24 @@ export function siteKey(url: string): string {
   return loopback ? 'this computer (localhost)' : host;
 }
 
+/** Whether a URL points at this computer (any of its names). */
+export function isLoopback(url: string): boolean {
+  return siteKey(url) === 'this computer (localhost)';
+}
+
+/**
+ * The permission an OpenAI-compatible provider's address needs. Servers on the
+ * internet may not send CORS headers (NVIDIA's API catalog doesn't), and an
+ * extension page gets past CORS only for origins it holds a permission for.
+ * Local servers are left to their own settings (OLLAMA_ORIGINS, LM Studio's
+ * CORS switch), as the README says. Anthropic, OpenAI and Google allow
+ * browser requests already.
+ */
+export function providerAccessPattern(id: string, baseURL: string): string | null {
+  if (id !== 'openai-compatible' || isLoopback(baseURL)) return null;
+  return originPattern(baseURL);
+}
+
 export function hostOf(url: string): string {
   try {
     const parsed = new URL(url);

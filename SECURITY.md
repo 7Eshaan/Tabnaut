@@ -66,6 +66,10 @@ The layers that matter most live in code, outside the model's reach.
   there, so if you say no, the tab stays where it was. A "no" holds for the rest of the task,
   including other names for the same site: `localhost`, `127.0.0.1` and `[::1]` all count as
   this computer, and a different port is the same site.
+- **Provider addresses.** For a compatible model server on the internet, Settings asks for access
+  to that one address (when you load models, test or save), because some APIs don't allow browser
+  requests otherwise. It's the same per-site permission, so that address also counts as a site
+  you've allowed; you can remove it in the browser's extension settings.
 - **Injected only when needed.** The page script isn't a manifest content script. It runs in the
   extension's isolated world, where page scripts can't see or call it.
 - **No `debugger` permission** in the normal build. Trusted input is an opt-in build.

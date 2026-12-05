@@ -6,6 +6,7 @@ import { createModel } from '@/llm/create-model';
 import { describeError } from '@/llm/errors';
 import { listModels } from '@/llm/list-models';
 import { builtInPrice, PRICES_AS_OF } from '@/llm/pricing';
+import { hostOf, providerAccessPattern } from '@/page/site-access';
 import { debuggerApi } from '@/page/trusted-input';
 import {
   defaultSettings,
@@ -78,14 +79,36 @@ function choose(id: ProviderId) {
   saveMessage = '';
 }
 
+/**
+ * Asks for access to a compatible provider's address on the internet, so
+ * requests pass CORS (see `providerAccessPattern`). Call it before any `await`
+ * in a click handler: Firefox shows the prompt only during a user gesture.
+ * Chrome answers at once, without a prompt, when access is already granted.
+ */
+function reachProvider(baseURL: string): Promise<boolean> {
+  const pattern = providerAccessPattern(selected, baseURL);
+  return pattern
+    ? browser.permissions.request({ origins: [pattern] }).catch(() => false)
+    : Promise.resolve(true);
+}
+
+function noAccessMessage(baseURL: string): string {
+  return `Tabnaut needs your OK to reach ${hostOf(baseURL)}, since its API doesn't accept requests from extensions otherwise. Try again and choose Allow.`;
+}
+
 async function save(event: SubmitEvent) {
   event.preventDefault();
   const settings = $state.snapshot(draft);
   settings.activeProvider = selected;
   settings.providers[selected].price = typedPrice();
   const result = resolveProvider(settings);
+  const access = result.ok ? reachProvider(result.provider.baseURL) : Promise.resolve(true);
   await saveSettings(settings);
   draft = settings;
+  if (result.ok && !(await access)) {
+    saveMessage = `Saved, but not ready yet: ${noAccessMessage(result.provider.baseURL)}`;
+    return;
+  }
   saveMessage = result.ok
     ? `Saved. Tabnaut will use ${info.label} · ${result.provider.model}.`
     : `Saved, but not ready yet: ${RESOLVE_MESSAGES[result.reason]}`;
@@ -113,9 +136,14 @@ async function loadModels() {
     modelsMessage = RESOLVE_MESSAGES['bad-base-url'];
     return;
   }
+  const access = reachProvider(baseURL);
   loadingModels = true;
   modelsMessage = '';
   try {
+    if (!(await access)) {
+      modelsMessage = noAccessMessage(baseURL);
+      return;
+    }
     models = await listModels({ id: selected, apiKey: config.apiKey.trim(), baseURL });
     modelsMessage = models.length
       ? `${models.length} models available. Start typing to filter.`
@@ -133,8 +161,13 @@ async function testConnection() {
     check = { state: 'error', message: RESOLVE_MESSAGES[result.reason] };
     return;
   }
+  const access = reachProvider(result.provider.baseURL);
   check = { state: 'running' };
   try {
+    if (!(await access)) {
+      check = { state: 'error', message: noAccessMessage(result.provider.baseURL) };
+      return;
+    }
     const model = await createModel(result.provider);
     const text = await checkText(model);
     check = { state: 'done', text };

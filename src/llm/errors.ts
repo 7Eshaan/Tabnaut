@@ -1,4 +1,5 @@
 import { APICallError } from 'ai';
+import { isLoopback } from '@/page/site-access';
 import type { ResolvedProvider } from '@/shared/providers';
 import { ModelListError } from './list-models';
 import { BlockedRequestError } from './network-guard';
@@ -31,8 +32,11 @@ export function describeError(
 
   if (isNetworkError(error)) {
     const where = provider ? new URL(provider.baseURL).host : 'the provider';
-    if (provider?.id === 'openai-compatible') {
+    if (provider?.id === 'openai-compatible' && isLoopback(provider.baseURL)) {
       return `Couldn't reach ${where}. Check the server is running and allows requests from extensions (for Ollama, set OLLAMA_ORIGINS; for LM Studio, enable CORS).`;
+    }
+    if (provider?.id === 'openai-compatible') {
+      return `Couldn't reach ${where}. Check the base URL, and in Settings choose Load models or Test connection, then Allow, so Tabnaut may reach it.`;
     }
     return `Couldn't reach ${where}. Check your connection.`;
   }

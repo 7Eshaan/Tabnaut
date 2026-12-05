@@ -48,8 +48,9 @@ redirects. All connections to hosted providers use HTTPS.
   Delete one from the *Saved workflows* list in the panel.
 - **The current conversation and a running task's progress** are kept in session storage
   (`storage.session`), which lives in memory and is cleared when the browser closes.
-- **Site access** is a browser permission you grant one site at a time. You can remove it in the
-  browser's extension settings.
+- **Site access** is a browser permission you grant one site at a time, including the address of a
+  model server on the internet that needs it. You can remove it in the browser's extension
+  settings.
 
 To delete everything Tabnaut stores, start a new chat (clears the conversation), delete your saved
 workflows, remove your key in Settings, or uninstall the extension, which removes all of its

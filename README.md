@@ -87,11 +87,16 @@ provider:
 | Anthropic | An API key from the [Claude Console](https://console.anthropic.com/settings/keys) |
 | OpenAI | An API key from the [OpenAI platform](https://platform.openai.com/api-keys) |
 | Google | A Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) |
-| Local or compatible | The base URL of any OpenAI-compatible server: Ollama, LM Studio, OpenRouter, and so on |
+| Local or compatible | The base URL of any OpenAI-compatible server: Ollama, LM Studio, OpenRouter, NVIDIA's API catalog (`https://integrate.api.nvidia.com/v1`), and so on |
 
 Choose **Load models** to fetch the provider's model list, pick one, then **Save**. **Test
 connection** sends two tiny requests: a plain reply, and a tool call. The agent phases need tool
 calling, so a model that fails the second check won't be able to drive the browser later.
+
+For a compatible server on the internet, Tabnaut asks once for access to its address when you
+choose **Load models**, **Test connection** or **Save**. Some APIs (NVIDIA's, for one) don't send
+the headers browsers need to let an extension call them, and the browser lets the request through
+only for an address you've allowed. Local servers are handled by their own settings, below.
 
 **Local models.** Ollama rejects requests from browser extensions unless you allow their origins.
 Start it with:

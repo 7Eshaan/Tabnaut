@@ -6,6 +6,12 @@ All notable changes to Tabnaut. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Compatible model servers on the internet that don't allow browser requests (NVIDIA's API
+  catalog, for one) can now be used: Settings asks once for access to the server's address when
+  you load models, test the connection or save.
+
 ## [0.2.0] - 2026-12-05
 
 Saved workflows and WebMCP site tools, for Chrome 148+ and Firefox 140+.
