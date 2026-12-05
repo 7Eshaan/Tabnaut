@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export type BuildTarget = 'chrome-mv3-e2e' | 'firefox-mv3-e2e';
+export type BuildTarget = 'chrome-mv3-e2e' | 'firefox-mv3-e2e' | 'chrome-mv3-media';
 
 /** Path to a built extension, with a clear error if it has not been built. */
 export function builtExtension(target: BuildTarget): string {

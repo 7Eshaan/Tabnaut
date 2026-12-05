@@ -67,6 +67,18 @@ describe('manifest config', () => {
     expect(config.zip?.excludeSources).toContain('eval/results/**');
   });
 
+  it('lets media builds read only the demo sites', async () => {
+    if (typeof config.manifest !== 'function') throw new Error('Expected a manifest function');
+    const manifest = await config.manifest({
+      browser: 'chrome',
+      manifestVersion: 3,
+      mode: 'media',
+      command: 'build',
+    });
+    expect(manifest.host_permissions).toEqual(['http://*.test/*']);
+    expect(manifest.permissions).not.toContain('debugger');
+  });
+
   it('leaves the debugger permission out of store builds', async () => {
     for (const browser of ['chrome', 'firefox'] as const) {
       expect((await manifestFor(browser)).permissions).not.toContain('debugger');

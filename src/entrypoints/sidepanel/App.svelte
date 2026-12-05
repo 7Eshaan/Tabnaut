@@ -77,6 +77,9 @@ let runStatus = $state('');
 let runUsage = $state('');
 let pending = $state<PendingPrompt | null>(null);
 let interrupted = $state<AgentCheckpoint | null>(null);
+let composer = $state<HTMLTextAreaElement>();
+/** Read out by screen readers when it changes (a reply finished, a task ended). */
+let announcement = $state('');
 
 const reader = new PageReader();
 const debuggerAccess = debuggerApi();
@@ -381,6 +384,11 @@ async function startRun({ history, task, tabId, resume }: StartOptions) {
     pending = null;
     runStatus = '';
     runUsage = '';
+    announcement = replyAnnouncement(live);
+    // The composer was disabled during the run, so focus fell to the page: bring it back.
+    void tick().then(() => {
+      if (!document.activeElement || document.activeElement === document.body) composer?.focus();
+    });
     await clearCheckpoint();
     await host.end();
     for (const tab of host.tabs.tabs) await trustedInput?.release(tab.id);
@@ -471,11 +479,41 @@ function stop() {
   control?.stop();
 }
 
+/** What a screen reader hears when a run ends: the reply's start, or what went wrong. */
+function replyAnnouncement(message: ChatMessage): string {
+  if (message.status === 'error') return `Tabnaut stopped with an error: ${message.error ?? ''}`;
+  if (message.status === 'stopped') return 'Tabnaut stopped.';
+  const text = message.text.length > 300 ? `${message.text.slice(0, 300)}…` : message.text;
+  return `Tabnaut replied: ${text}`;
+}
+
+// A question waits for an answer in the composer, so put the cursor there.
+$effect(() => {
+  if (answering) void tick().then(() => composer?.focus());
+});
+
+/** Escape declines what the task is waiting on, or stops the task. */
+function onWindowKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.defaultPrevented || inspecting) return;
+  if (pending?.kind === 'confirm') answerConfirm(false);
+  else if (pending?.kind === 'access') denyForTask();
+  else if (busy) stop();
+  else return;
+  event.preventDefault();
+}
+
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     void send();
   }
+}
+
+/** The status an activity's icon shows, in words for screen readers. */
+function activityWord(item: ChatActivity): string {
+  if (item.kind === 'question') return 'Question';
+  if (item.kind === 'finding') return 'Note';
+  return item.status === 'error' ? 'Failed' : item.status === 'done' ? 'Done' : 'In progress';
 }
 
 const OUTCOME_TAGS = {
@@ -485,7 +523,10 @@ const OUTCOME_TAGS = {
 } as const;
 </script>
 
+<svelte:window onkeydown={onWindowKeydown} />
+
 <div class="panel">
+  <p class="visually-hidden" role="status" data-testid="announcement">{announcement}</p>
   <header class="bar">
     <img src={icon} alt="" width="22" height="22">
     <span class="name">Tabnaut</span>
@@ -556,9 +597,15 @@ const OUTCOME_TAGS = {
         </p>
       </section>
     {:else}
-      <ol class="messages" aria-live="polite">
+      <ol class="messages" aria-label="Conversation">
         {#each messages as message, index (message.id)}
-          <li class="message {message.role}" data-status={message.status} data-testid="message">
+          <li
+            class="message {message.role}"
+            data-status={message.status}
+            data-testid="message"
+            aria-busy={message.status === 'streaming'}
+          >
+            <span class="visually-hidden">{message.role === 'user' ? 'You:' : 'Tabnaut:'}</span>
             {#if message.role === 'assistant' && message.model}
               <span class="author">{message.model}</span>
             {/if}
@@ -583,8 +630,9 @@ const OUTCOME_TAGS = {
                       size={13}
                     />
                     <span class="label">
+                      <span class="visually-hidden">{activityWord(item)}:</span>
                       {item.label}{#if item.detail}
-                        <span class="muted"> · {item.detail}</span>
+                        <span class="muted">{' · '}{item.detail}</span>
                       {/if}
                     </span>
                   </li>
@@ -652,6 +700,7 @@ const OUTCOME_TAGS = {
     <SiteBar {access} onallow={allowSite} />
     <div class="box">
       <textarea
+        bind:this={composer}
         rows="2"
         bind:value={input}
         onkeydown={onKeydown}

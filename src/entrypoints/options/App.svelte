@@ -395,6 +395,14 @@ async function testConnection() {
         sent only to the provider above. Tabnaut has no server and collects no analytics. The test
         above costs a few tokens.
       </p>
+      <p>
+        <a
+          href="https://github.com/7Eshaan/Tabnaut/blob/main/PRIVACY.md"
+          target="_blank"
+          rel="noreferrer"
+          >Privacy policy</a
+        >
+      </p>
     </aside>
   {/if}
 </main>

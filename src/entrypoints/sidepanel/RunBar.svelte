@@ -1,4 +1,5 @@
 <script lang="ts">
+import { tick } from 'svelte';
 import type { RunState } from '@/agent/control';
 import type { ConfirmRequest } from '@/safety/policy';
 import Icon from '@/ui/Icon.svelte';
@@ -15,7 +16,7 @@ export type AgentPrompt =
  * risky step.
  */
 let {
-  state,
+  state: runState,
   status,
   usage = '',
   prompt,
@@ -44,25 +45,42 @@ let {
   onconfirm: (allowed: boolean) => void;
 } = $props();
 
+let box = $state<HTMLElement>();
+
+// A prompt that needs a decision takes the focus, so keyboard and screen-reader
+// users land on it. The box itself, not "Allow", so Enter can't approve by accident.
+$effect(() => {
+  if (prompt?.kind === 'access' || prompt?.kind === 'confirm') void tick().then(() => box?.focus());
+});
+
 const label = $derived(
-  state === 'paused'
+  runState === 'paused'
     ? 'Paused'
-    : state === 'taken-over'
+    : runState === 'taken-over'
       ? 'You have control. Tabnaut is paused'
       : status || 'Working…',
 );
 </script>
 
-<div class="run" data-testid="run-controls" data-state={state}>
+<div class="run" data-testid="run-controls" data-state={runState}>
   {#if prompt?.kind === 'access'}
-    <div class="prompt" role="alert" data-testid="agent-prompt" data-kind="access">
-      <p>
+    <div
+      class="prompt"
+      role="alertdialog"
+      aria-labelledby="access-title"
+      tabindex="-1"
+      bind:this={box}
+      data-testid="agent-prompt"
+      data-kind="access"
+    >
+      <p id="access-title">
         <Icon name="globe" size={15} />
         Tabnaut needs access to <strong>{prompt.host}</strong> to continue.
       </p>
       <div class="actions">
         <button type="button" class="primary" onclick={onallow}>Allow on {prompt.host}</button>
         <button type="button" onclick={ondeny}>Don’t allow</button>
+        <span class="hint">Esc: don’t allow</span>
       </div>
     </div>
   {:else if prompt?.kind === 'confirm'}
@@ -70,6 +88,9 @@ const label = $derived(
       class="prompt confirm"
       role="alertdialog"
       aria-labelledby="confirm-title"
+      aria-describedby="confirm-step"
+      tabindex="-1"
+      bind:this={box}
       data-testid="agent-prompt"
       data-kind="confirm"
       data-risk={prompt.request.kind}
@@ -78,7 +99,7 @@ const label = $derived(
         <Icon name="shield" size={15} />
         <span><strong>Allow this step?</strong> {prompt.request.reason}</span>
       </p>
-      <p class="step" data-testid="confirm-step">
+      <p class="step" id="confirm-step" data-testid="confirm-step">
         {prompt.request.step} <span class="site">on {prompt.request.site}</span>
       </p>
       {#if prompt.request.details.length}
@@ -91,6 +112,7 @@ const label = $derived(
       <div class="actions">
         <button type="button" class="primary" onclick={() => onconfirm(true)}>Allow</button>
         <button type="button" onclick={() => onconfirm(false)}>Don’t allow</button>
+        <span class="hint">Esc: don’t allow</span>
       </div>
     </div>
   {:else if prompt?.kind === 'question'}
@@ -104,7 +126,7 @@ const label = $derived(
   {/if}
 
   <div class="controls">
-    <span class="status" data-testid="run-status" title={label}>{label}</span>
+    <span class="status" role="status" data-testid="run-status" title={label}>{label}</span>
     {#if usage}
       <span
         class="usage"
@@ -114,7 +136,7 @@ const label = $derived(
         {usage}
       </span>
     {/if}
-    {#if state === 'running'}
+    {#if runState === 'running'}
       <button type="button" class="icon" aria-label="Pause" title="Pause" onclick={onpause}>
         <Icon name="pause" size={16} />
       </button>
@@ -127,7 +149,7 @@ const label = $derived(
       >
         <Icon name="hand" size={16} />
       </button>
-    {:else if state === 'paused'}
+    {:else if runState === 'paused'}
       <button type="button" class="icon" aria-label="Resume" title="Resume" onclick={onresume}>
         <Icon name="play" size={16} />
       </button>
@@ -140,7 +162,7 @@ const label = $derived(
       >
         <Icon name="hand" size={16} />
       </button>
-    {:else if state === 'taken-over'}
+    {:else if runState === 'taken-over'}
       <button type="button" class="handback" onclick={onresume}>Hand back</button>
     {/if}
     <button type="button" class="icon" aria-label="Stop task" title="Stop" onclick={onstop}>
@@ -152,6 +174,9 @@ const label = $derived(
 <style>
 .run {
   display: grid;
+  /* Without this the column grows to the step's full (unwrapped) text and
+     pushes Pause, Take over and Stop out of a narrow panel. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding-bottom: 8px;
 }
@@ -229,6 +254,7 @@ const label = $derived(
 }
 
 .prompt p.step {
+  display: block;
   margin-top: 6px;
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -262,5 +288,15 @@ const label = $derived(
 .actions button {
   font-size: 12.5px;
   padding: 4px 12px;
+}
+
+.actions .hint {
+  margin: 0 0 0 auto;
+  align-self: center;
+}
+
+.prompt:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 </style>

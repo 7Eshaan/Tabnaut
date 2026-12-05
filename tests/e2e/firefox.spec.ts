@@ -96,6 +96,13 @@ test('the manifest uses sidebar_action and an event page', async ({ driver }) =>
   expect(manifest.optional_host_permissions).toEqual(['<all_urls>']);
   // Only the e2e build may read the local test servers without a prompt.
   expect(manifest.host_permissions).toEqual(['http://127.0.0.1/*']);
+  // The sidebar's keyboard shortcut registered (empty if something else has it).
+  const commands = (await driver.executeAsyncScript(
+    'const done = arguments[arguments.length - 1]; browser.commands.getAll().then(done);',
+  )) as { name: string; shortcut?: string }[];
+  expect(commands.find((command) => command.name === '_execute_sidebar_action')?.shortcut).toBe(
+    'Alt+Shift+K',
+  );
 });
 
 /** Waits until the element's text matches, then returns it. */

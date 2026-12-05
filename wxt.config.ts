@@ -29,6 +29,8 @@ export default defineConfig({
       'playwright-report/**',
       // Local eval runs: traces hold the pages and prompts a model was sent.
       'eval/results/**',
+      // The README and store pictures: not part of the build.
+      'media/**',
     ],
   },
   // WXT defaults Firefox to MV2; Tabnaut targets MV3 everywhere.
@@ -70,8 +72,20 @@ export default defineConfig({
           ],
         }
       : {}),
+    // Media builds (`--mode media`, see tests/media) read the demo sites,
+    // which a local proxy serves under readable .test names.
+    ...(mode === 'media' ? { host_permissions: ['http://*.test/*'] } : {}),
     action: {
       default_title: 'Open Tabnaut',
+    },
+    // A keyboard shortcut for the panel (changeable in the browser's shortcut
+    // settings). Firefox toggles its sidebar directly; Chrome's action opens
+    // the side panel.
+    commands: {
+      [browser === 'firefox' ? '_execute_sidebar_action' : '_execute_action']: {
+        suggested_key: { default: 'Alt+Shift+K' },
+        description: 'Open Tabnaut',
+      },
     },
     // Chrome 148 is the first version with the `browser.*` namespace and
     // promise-returning runtime.onMessage listeners.

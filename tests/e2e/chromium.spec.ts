@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import AxeBuilder from '@axe-core/playwright';
 import {
   type BrowserContext,
   test as base,
@@ -612,5 +613,117 @@ test.describe('agent controls', () => {
     const sent = JSON.stringify(llm.requests.slice(before).map((request) => request.body));
     expect(sent).toContain('The task was interrupted');
     await expect(panel.getByTestId('interrupted')).toHaveCount(0);
+  });
+});
+
+test.describe('accessibility', () => {
+  /** WCAG 2.2 A and AA rules that axe can check automatically. */
+  async function axeViolations(page: Page): Promise<string[]> {
+    const results = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+      .analyze();
+    return results.violations.map(
+      (violation) =>
+        `${violation.id}: ${violation.help} (${violation.nodes.map((node) => node.target.join(' ')).join(', ')})`,
+    );
+  }
+
+  const signup = AGENT_TASKS.find((task) => task.name === 'react-signup') as AgentTask;
+
+  test('the panel and settings pass axe checks', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    site,
+  }) => {
+    const { panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url('shop.html'),
+    );
+    await expect(panel.getByTestId('setup-callout')).toBeVisible();
+    expect(await axeViolations(panel)).toEqual([]);
+    const options = await context.newPage();
+    await options.goto(`chrome-extension://${extensionId}/options.html`);
+    await expect(options.getByRole('heading', { name: 'Tabnaut settings' })).toBeVisible();
+    expect(await axeViolations(options)).toEqual([]);
+  });
+
+  test('a task can be given and confirmed from the keyboard', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    await setMockModel(serviceWorker, llm);
+    const { page, panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url(signup.start),
+    );
+    const composer = panel.getByRole('textbox', { name: 'Message to Tabnaut' });
+    await expect(composer).toBeEnabled();
+    await composer.focus();
+    await panel.keyboard.type(signup.prompt);
+    await panel.keyboard.press('Enter');
+
+    // The confirmation takes the focus (the card, not "Allow", so Enter can't approve by accident).
+    const prompt = panel.getByTestId('agent-prompt');
+    await expect(prompt).toHaveAttribute('data-kind', 'confirm');
+    await expect(prompt).toBeFocused();
+    expect(await axeViolations(panel)).toEqual([]);
+    await panel.keyboard.press('Tab');
+    await expect(prompt.getByRole('button', { name: 'Allow', exact: true })).toBeFocused();
+    await panel.keyboard.press('Enter');
+
+    const reply = panel.getByTestId('message').last();
+    await expect(reply).toHaveAttribute('data-status', 'done');
+    await expect(page.locator('body')).toContainText('Newsletter: yes');
+    // Focus comes back to the composer, and screen readers hear the reply.
+    await expect(composer).toBeFocused();
+    await expect(panel.getByTestId('announcement')).toContainText(
+      'Tabnaut replied: You are signed up as Ada',
+    );
+    expect(await axeViolations(panel)).toEqual([]);
+  });
+
+  test('Escape declines a confirmation', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    await setMockModel(serviceWorker, llm);
+    const { page, panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url(signup.start),
+    );
+    await sendTask(panel, signup.prompt);
+    const prompt = panel.getByTestId('agent-prompt');
+    await expect(prompt).toBeFocused();
+    await panel.keyboard.press('Escape');
+    await expect(panel.getByTestId('activity').filter({ hasText: 'You didn’t allow' })).toHaveCount(
+      1,
+    );
+    await expect(panel.getByTestId('message').last()).not.toHaveAttribute(
+      'data-status',
+      'streaming',
+    );
+    await expect(page.locator('body')).not.toContainText('Newsletter: yes');
+  });
+
+  test('the keyboard shortcut is registered', async ({ serviceWorker }) => {
+    const commands = await serviceWorker.evaluate(() => browser.commands.getAll());
+    // An empty shortcut means another extension or the browser already uses it.
+    // macOS spells it with symbols.
+    expect(commands.find((command) => command.name === '_execute_action')?.shortcut).toMatch(
+      /^(Alt\+Shift\+K|⌥⇧K)$/,
+    );
   });
 });

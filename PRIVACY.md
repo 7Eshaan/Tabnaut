@@ -1,0 +1,75 @@
+# Tabnaut privacy policy
+
+**Effective:** 5 December 2026. Applies to Tabnaut 0.1.0 and later, in Chrome and Firefox.
+
+Tabnaut is a browser extension that carries out tasks on web pages using an AI model **you**
+choose. It has no server of its own and no accounts. Nobody behind Tabnaut can see what you do with
+it.
+
+## What Tabnaut handles, and where it goes
+
+| Data | When | Where it goes |
+|---|---|---|
+| Your messages to Tabnaut (questions, tasks, answers to its questions) | When you send them | To the model provider you configured, to get a reply |
+| Content of web pages: the text, form fields, links and labels Tabnaut reads, and the titles and addresses of the task's tabs | Only on sites you've allowed, and only while answering you or working on a task you gave it | To the model provider you configured |
+| A screenshot of the page | Only if you ask for one in the panel's page inspector | Stays in the panel; it isn't sent anywhere |
+| Your API key | When you enter it in Settings | Stored in the browser; sent only to the provider it belongs to, as that provider requires |
+| Settings (provider, model, address, prices, options) | When you change them | Stored in the browser; never sent anywhere |
+
+The model provider is the company or server you pick in Settings: for example Anthropic, OpenAI,
+Google, or a server you run yourself (such as Ollama or LM Studio). What it does with your data is
+governed by **its** privacy policy and terms, not this one. If you use a model on your own
+computer, nothing Tabnaut handles leaves it.
+
+Tabnaut checks every model request goes only to the address you configured, and refuses
+redirects. All connections to hosted providers use HTTPS.
+
+## What Tabnaut doesn't do
+
+- No analytics, telemetry, crash reports or tracking of any kind.
+- No ads, and no selling, renting or sharing of data with anyone.
+- No data sent to the developer: there is no Tabnaut server to send it to.
+- No reading of sites you haven't allowed, of browser pages, or of tabs that aren't part of your
+  task.
+- No typing of passwords, payment card numbers or one-time codes into web pages. It asks you to
+  type those yourself.
+
+## Storage on your device
+
+- **Settings and your API key** are kept in the browser's local extension storage
+  (`storage.local`). They aren't synced to other devices. The key is stored as you entered it, not
+  encrypted: anyone with access to your browser profile can read it, as with saved site data. Use a
+  key you can revoke, and set a spending limit with your provider.
+- **The current conversation and a running task's progress** are kept in session storage
+  (`storage.session`), which lives in memory and is cleared when the browser closes.
+- **Site access** is a browser permission you grant one site at a time. You can remove it in the
+  browser's extension settings.
+
+To delete everything Tabnaut stores, start a new chat (clears the conversation), remove your key in
+Settings, or uninstall the extension, which removes all of its storage.
+
+## Permissions
+
+| Permission | Why |
+|---|---|
+| `storage` | Keep your settings, and the conversation while the browser is open. |
+| `tabs` | Know which tab you're on (to offer "Allow on this site") and list the tabs a task uses. |
+| `tabGroups` | Put the tabs a task opens into one group named *Tabnaut*, where the browser supports tab groups. |
+| `scripting` | Run the page reader on a site you've allowed, when a task needs it. |
+| Site access (optional, per site) | Read and act on the pages you allow. Nothing is granted at install. A screenshot in the page inspector needs access to all sites, which it asks for first. |
+| Side panel / sidebar | Show Tabnaut next to the page. |
+
+## Children
+
+Tabnaut isn't directed at children under 13 and doesn't knowingly handle their data.
+
+## Changes
+
+Changes to this policy are published in this file, with a new effective date, before a release
+that depends on them. The full history is in the project's Git history.
+
+## Contact
+
+Questions or concerns: open an issue at
+[github.com/7Eshaan/Tabnaut/issues](https://github.com/7Eshaan/Tabnaut/issues). Security issues: see
+[SECURITY.md](SECURITY.md).

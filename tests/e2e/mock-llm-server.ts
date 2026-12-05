@@ -20,6 +20,8 @@ export interface MockLlmServer {
   requests: Array<{ method: string; path: string; body?: ChatRequest }>;
   /** Values for `{{name}}` in agent scripts, such as another origin. */
   vars: Record<string, string>;
+  /** A pause before every scripted reply, so a recording can follow the steps (default 0). */
+  pace: { delayMs: number };
   close(): Promise<void>;
 }
 
@@ -177,8 +179,9 @@ async function chatCompletion(
   res: ServerResponse,
   body: ChatRequest,
   vars: Record<string, string>,
+  pace: MockLlmServer['pace'],
 ) {
-  const { text, toolCall, delayMs } = reply(body, vars);
+  const { text, toolCall, delayMs = pace.delayMs } = reply(body, vars);
   if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
   const base = { id: 'chatcmpl-mock', created: 0, model: body.model };
 
@@ -227,6 +230,7 @@ async function readBody(req: IncomingMessage): Promise<string> {
 export async function startMockLlmServer(): Promise<MockLlmServer> {
   const requests: MockLlmServer['requests'] = [];
   const vars: Record<string, string> = {};
+  const pace = { delayMs: 0 };
 
   const server = createServer(async (req, res) => {
     // Allow requests from extension pages (what OLLAMA_ORIGINS does for Ollama).
@@ -243,7 +247,7 @@ export async function startMockLlmServer(): Promise<MockLlmServer> {
     if (req.method === 'POST' && path === '/v1/chat/completions') {
       const body = JSON.parse(await readBody(req)) as ChatRequest;
       requests.push({ method: 'POST', path, body });
-      return chatCompletion(res, body, vars);
+      return chatCompletion(res, body, vars, pace);
     }
     send(res, 404, { error: { message: `No route for ${req.method} ${path}` } });
   });
@@ -256,6 +260,7 @@ export async function startMockLlmServer(): Promise<MockLlmServer> {
     baseURL: `${origin}/v1`,
     requests,
     vars,
+    pace,
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
 }

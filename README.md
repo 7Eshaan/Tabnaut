@@ -12,31 +12,53 @@
 
 ---
 
-> **Status: Phase 6 (evaluation) done.** Tabnaut can carry out a task across several tabs: it reads
+<p align="center">
+  <img src="media/demo.gif" width="960" alt="Tabnaut comparing a pair of headphones across three shops: it opens each shop in its own tab, notes the price and battery life, and answers with a table.">
+</p>
+<p align="center"><sub>Comparing a product across three shops in three tabs. Recorded on Tabnaut's test pages, with the model's steps replayed from a script so the demo is repeatable (<code>pnpm media</code>).</sub></p>
+
+> **Status: v0.1.0, the first release.** Tabnaut carries out tasks across several tabs: it reads
 > pages, clicks, types, chooses options, scrolls, follows links, opens sites side by side, keeps
 > notes of what it finds, and returns results as a table you can copy or save. Every step shows as
 > it goes, risky steps wait for your OK (enforced in code), and the prompt-injection tests run on
 > every push. An evaluation suite measures how well real models do in both browsers; see the
-> [results](#model-evaluation) and the [roadmap](#roadmap).
+> [results](#model-evaluation). Store listings are on their way; until then,
+> [install it from the release](#install).
 
 The name is *tab* + *astronaut*: an agent that explores and navigates your tabs for you.
 
-## What it will do
+## What it does
 
-- Take a goal such as *"find the cheapest direct flight to Goa next Friday"* from a side panel
+- Takes a goal such as *"find the cheapest direct flight to Goa next Friday"* from a side panel
   (Chrome) or sidebar (Firefox).
-- Read the current page and act on it the way a person would: click, type, select, scroll,
+- Reads the current page and acts on it the way a person would: click, type, select, scroll,
   navigate, and switch tabs.
-- Work across several pages and tabs, keep track of what it finds, and return summaries, lists or
+- Works across several pages and tabs, keeps track of what it finds, and returns summaries, lists or
   tables.
-- Stay under your control. Every step shows in a log and on the page, you can pause, stop or take
+- Stays under your control. Every step shows in a log and on the page, you can pause, stop or take
   over at any time, and it asks before purchases, submissions, messages, deletions, or anything
   involving logins or payment details.
-- Work with the model of your choice. You bring your own API key (Anthropic, OpenAI, Google, or an
+- Works with the model of your choice. You bring your own API key (Anthropic, OpenAI, Google, or an
   OpenAI-compatible server such as Ollama or LM Studio for local models).
-- Keep everything local: no backend, no accounts, no telemetry.
+- Keeps everything local: no backend, no accounts, no telemetry.
+
+## Install
+
+Download the zip for your browser from the
+[latest release](https://github.com/7Eshaan/Tabnaut/releases/latest).
+
+- **Chrome 148+:** unzip `tabnaut-<version>-chrome.zip`, open `chrome://extensions`, turn on
+  *Developer mode*, choose *Load unpacked*, and pick the unzipped folder.
+- **Firefox 140+:** until the add-on is signed on Firefox Add-ons, Firefox only loads it for the
+  current session: open `about:debugging#/runtime/this-firefox`, choose *Load Temporary Add-on*,
+  and pick `tabnaut-<version>-firefox.zip`.
+
+Then click the Tabnaut button in the toolbar, or press **Alt+Shift+K**, and
+[connect a model](#connect-a-model).
 
 ## Quick start
+
+To run Tabnaut from source, or work on it:
 
 **You need:** Node.js 22+ (26 recommended, see `.node-version`), pnpm 12, and Chrome 148+ or
 Firefox 140+.
@@ -139,6 +161,17 @@ step by step:
 - If you close the panel mid-task, it offers to resume from the last finished step the next time
   you open it.
 
+### Keyboard
+
+| Key | What it does |
+|---|---|
+| **Alt+Shift+K** | Open the panel (change it at `chrome://extensions/shortcuts`, or in Firefox's add-on settings under *Manage Extension Shortcuts*) |
+| **Enter** / **Shift+Enter** | Send / new line |
+| **Esc** | Decline the step Tabnaut is asking about, or stop the task |
+| **Tab** | Move between controls; a question or confirmation takes the focus when it appears |
+
+Screen readers hear each step as it starts and the reply when it's done.
+
 ### Safety
 
 Web pages can contain text written to hijack an AI agent (prompt injection): hidden instructions,
@@ -188,6 +221,7 @@ pnpm build:all
 | `pnpm eval:report <dirs…> [--publish]` | Combines eval runs into one report, and with `--publish` updates [EVALS.md](EVALS.md) and the table below |
 | `pnpm measure:pages` | Measures snapshots of a few live public sites against the token budget (needs the network) |
 | `pnpm icons` | Renders `src/assets/icon.svg` into the PNG icon sizes |
+| `pnpm media` | Records the demo GIF and store screenshots into `media/` (needs ffmpeg) |
 
 Before running the e2e tests the first time, install Playwright's browsers with
 `pnpm exec playwright install chromium firefox`. The extension tests for Firefox use your
@@ -369,6 +403,16 @@ The numbers say how a model did with Tabnaut on these tasks, in these browsers, 
 how good a model is in general. The fixture tasks are small and fixed, so treat a difference of a
 few tasks as noise; the interval column shows how wide that noise is.
 
+## Releasing
+
+1. Update the version in `package.json` and add its section to [CHANGELOG.md](CHANGELOG.md).
+2. Push a tag for it, for example `git tag v0.1.0 && git push origin v0.1.0`.
+
+The [release workflow](.github/workflows/release.yml) checks that the tag matches `package.json`,
+runs the lint, type and unit checks, builds both packages and the sources zip, and attaches them to
+a GitHub release with that version's changelog notes. What to enter in each store, including the
+permission justifications and the notes for Mozilla's reviewers, is in [store/](store/README.md).
+
 ## Project layout
 
 ```
@@ -392,12 +436,15 @@ src/
   ui/                    shared theme and icons
   assets/                source artwork
 public/icon/             generated PNG icons
+media/                   the demo GIF, store screenshots and promo tile (pnpm media)
+store/                   what to enter in the Chrome Web Store and Firefox Add-ons
 tests/
   unit/                  Vitest
   e2e/                   Playwright (Chromium) and Selenium over WebDriver BiDi (Firefox),
                          plus a mock OpenAI-compatible server
   eval/                  the model evaluation: tasks, graders, the key-adding proxy, reports
   fixtures/site/         pages the page-reading, action and agent tests run against
+  media/                 records the pictures in media/
   real-world/            opt-in measurements on live sites
 patches/                 a small security patch to Readability
 ```
@@ -521,7 +568,7 @@ Each choice below comes with its main trade-off.
 | 4 | Safety hardening and prompt-injection tests | ✅ Done |
 | 5 | Multiple tabs and task memory | ✅ Done |
 | 6 | Evaluation suite across models and browsers | ✅ Done |
-| 7 | Polish and release | |
+| 7 | Polish and release | ✅ Done |
 | 8 | Stretch: saved workflows, planning, WebMCP | |
 
 ## Privacy
@@ -531,6 +578,7 @@ storage and are sent only to the provider they belong to. Tabnaut reads only the
 allowed, and only while answering a question or working on a task you gave it. Your chat messages and the page content it reads go
 to the model provider **you** configured and nowhere else. If you use a local model, nothing
 leaves your machine.
+The full policy is in [PRIVACY.md](PRIVACY.md).
 
 ## License
 
