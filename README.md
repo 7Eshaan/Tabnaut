@@ -17,7 +17,7 @@
 </p>
 <p align="center"><sub>Comparing a product across three shops in three tabs. Recorded on Tabnaut's test pages, with the model's steps replayed from a script so the demo is repeatable (<code>pnpm media</code>).</sub></p>
 
-> **Status: v0.3.0.** Tabnaut carries out tasks across several tabs: it reads pages, clicks, types,
+> **Status: v0.3.1.** Tabnaut carries out tasks across several tabs: it reads pages, clicks, types,
 > chooses options, scrolls, follows links, opens sites side by side, keeps notes of what it finds,
 > and returns results as a table you can copy or save. A task that went well can be saved as a
 > workflow and run again, without the model when the page hasn't changed, and pages that offer
@@ -464,7 +464,7 @@ few tasks as noise; the interval column shows how wide that noise is.
 ## Releasing
 
 1. Update the version in `package.json` and add its section to [CHANGELOG.md](CHANGELOG.md).
-2. Push a tag for it, for example `git tag v0.3.0 && git push origin v0.3.0`.
+2. Push a tag for it, for example `git tag v0.3.1 && git push origin v0.3.1`.
 
 The [release workflow](.github/workflows/release.yml) checks that the tag matches `package.json`,
 runs the lint, type and unit checks, builds both packages and the sources zip, and attaches them to

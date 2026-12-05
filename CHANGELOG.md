@@ -6,6 +6,8 @@ All notable changes to Tabnaut. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-05
+
 ### Added
 
 - *Allow Tabnaut on all sites*, a switch under *Agent* in Settings, so tasks stop asking for each
@@ -85,7 +87,8 @@ The first release, for Chrome 148+ and Firefox 140+.
   [EVALS.md](https://github.com/7Eshaan/Tabnaut/blob/main/EVALS.md).
 - A [privacy policy](https://github.com/7Eshaan/Tabnaut/blob/main/PRIVACY.md).
 
-[Unreleased]: https://github.com/7Eshaan/Tabnaut/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/7Eshaan/Tabnaut/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/7Eshaan/Tabnaut/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/7Eshaan/Tabnaut/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/7Eshaan/Tabnaut/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/7Eshaan/Tabnaut/compare/v0.1.0...v0.2.0
