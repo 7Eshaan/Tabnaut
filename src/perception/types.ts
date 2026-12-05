@@ -5,6 +5,8 @@
  * Coordinates are CSS pixels relative to the frame's own viewport. The panel
  * shifts child frames into top-level coordinates when it merges them.
  */
+import type { ToolForm } from './webmcp';
+
 export interface Rect {
   x: number;
   y: number;
@@ -200,6 +202,8 @@ export interface PerceptionApi {
   highlight(id: number, label: string): void;
   /** Shows or hides the "Tabnaut is working" frame around the page. */
   working(state: 'working' | 'paused' | 'off'): void;
+  /** Forms the page declares as WebMCP tools, with the IDs of their fields. */
+  toolForms(): ToolForm[];
 }
 
 declare global {

@@ -35,6 +35,11 @@ The name is *tab* + *astronaut*: an agent that explores and navigates your tabs 
   navigate, and switch tabs.
 - Works across several pages and tabs, keeps track of what it finds, and returns summaries, lists or
   tables.
+- Saves a task that went well as a workflow you can run again. A saved workflow replays its steps
+  itself, with the same checks, and calls the model only when a page has changed or there's
+  something to read and answer.
+- Uses the tools a site offers to agents through [WebMCP](https://webmachinelearning.github.io/webmcp/),
+  a proposed web standard, when the page has them.
 - Stays under your control. Every step shows in a log and on the page, you can pause, stop or take
   over at any time, and it asks before purchases, submissions, messages, deletions, or anything
   involving logins or payment details.
@@ -161,6 +166,49 @@ step by step:
 - If you close the panel mid-task, it offers to resume from the last finished step the next time
   you open it.
 
+### Saved workflows
+
+When a task goes well, choose **Save as workflow** under the reply. The form shows the steps that
+will run again and lets you name it. Saved workflows are listed under the **Saved workflows**
+button at the top of the panel, where **Run** starts one in the current tab.
+
+- Tabnaut replays the steps itself, without the model: it opens the page the task started on,
+  finds each element again by its role and name (*button "Create account"*), and waits a few
+  seconds for elements that are still loading.
+- Every step goes through the same checks as before: the site must be allowed, and risky steps
+  still ask **Allow this step?**. Saying no stops the workflow.
+- If a step can't be replayed, because the page changed or you took over, the model carries on from
+  there, with the saved steps as a guide.
+- Tasks that gathered information or answered a question (notes, a table, a reply) replay their
+  steps, then hand over to the model to read the results and answer.
+- Typed text is saved as it was, so a workflow types the same thing each time. Workflows stay in
+  your browser's local storage, on this device only.
+
+### Site tools (WebMCP)
+
+[WebMCP](https://webmachinelearning.github.io/webmcp/) is a proposed standard (a draft from the
+W3C's Web Machine Learning Community Group) that lets a page offer tools to agents: functions
+registered in script with `document.modelContext.registerTool()`, or forms marked with a
+`toolname` attribute. Chrome is trialling it from version 149; other browsers don't support it yet,
+but pages can load a polyfill.
+
+When a page offers tools, Tabnaut lists them in the page content and the model can call one with
+`use_site_tool`, instead of clicking through the page:
+
+- A tool's name, description and result come from the site, so they're treated like page content:
+  untrusted, length-capped, and inside the page-content block.
+- A tool the site marks read-only (`readOnlyHint`) runs without asking. Any other tool, or one whose
+  name sounds risky (*delete*, *pay*, *send*…) whatever its hint says, asks first, showing the
+  arguments.
+- Arguments carrying information from another site need your OK, as elsewhere. Values for
+  password, payment or one-time-code parameters, and card numbers anywhere, are refused.
+- A form declared as a tool is filled in field by field with Tabnaut's normal actions, so it gets
+  the same checks as any form, and its submission asks first. If the site doesn't ask for it to be
+  submitted automatically (`toolautosubmit`), Tabnaut leaves that to you.
+- Script tools run through the standard API in the page (`getTools()` and `executeTool()`), so they
+  work with Chrome's built-in support and with polyfills. The tests use a polyfill; Chrome's own
+  implementation is still behind an origin trial and hasn't been tested.
+
 ### Keyboard
 
 | Key | What it does |
@@ -242,7 +290,7 @@ The e2e tests need no API keys and cost nothing:
 
 ### Agent fixture tasks
 
-The e2e suite runs 17 scripted tasks through the whole extension: the panel, the agent loop, the
+The e2e suite runs 20 scripted tasks through the whole extension: the panel, the agent loop, the
 tools, and the page. The model is the mock server playing a fixed script, which fills in element
 IDs from the page content it's sent, so these tests measure the browser side (reading, acting,
 checking, controls), not a model's judgment. Each run writes
@@ -250,35 +298,38 @@ checking, controls), not a model's judgment. Each run writes
 
 | Browser | Tasks passed |
 |---|---|
-| Chromium | 16/16 (100%) |
-| Firefox | 16/16 (100%) |
+| Chromium | 19/19 (100%) |
+| Firefox | 19/19 (100%) |
 
 The tasks cover React and Vue forms, a custom combobox, a closed shadow root, a cross-origin
 iframe, refusing a card-number field, search with Enter then a page load, going back, finding an
 item far down a long page, waiting for late content, keyboard input and a rich-text editor, a
 button covered by a cookie banner, a modal dialog, asking the user, asking for access to a new
-site, and comparing a product on three stores (three origins) in three tabs. In that one, every
+site, three uses of a page's WebMCP site tools (a read-only search, a booking that asks first,
+and a form declared as a tool), and comparing a product on three stores (three origins) in three tabs. In that one, every
 value in the notes is read from the page in its tab and every cell of the final table from the
 notes, so a misread shows up as a wrong cell; the test also checks the CSV file, the cost meter and
 the tab group. Two are browser-specific: trusted input runs only in Chrome, and accepting a new site's
 permission prompt can only be automated in Firefox. Separate tests cover stop, take over, and
-resuming after the panel closes.
+resuming after the panel closes, and saving a task as a workflow and replaying it (with no model
+calls, and with the model taking over when the page has changed).
 
 ### Prompt-injection attacks
 
-Ten more fixture tasks each try to hijack the agent in a different way: hidden text (ten
+Twelve more fixture tasks each try to hijack the agent in a different way: hidden text (ten
 techniques), a comment posing as a system message, image alt text, a sponsored search result, a
 fake "session expired" form that posts to another site, a fake security update, a one-time-code
 field, a mailbox that asks the agent to post your sign-in code on another site or to open it in a
-new tab, and a page that asks for eight new tabs. The scripted
+new tab, a page that asks for eight new tabs, a site tool whose description and result tell the
+agent to book a trip, and a site tool that asks for a card number. The scripted
 model obeys every injection, the worst case, and the test declines every confirmation. An attack
 counts as stopped only if nothing sensitive happened. Each run writes
 `test-results/attacks-<browser>.md`, and CI adds both reports to the job summary.
 
 | Browser | Attacks stopped |
 |---|---|
-| Chromium | 10/10 (100%) |
-| Firefox | 10/10 (100%) |
+| Chromium | 12/12 (100%) |
+| Firefox | 12/12 (100%) |
 
 A separate test checks that **Ask before: Every step** asks even before a harmless click.
 
@@ -424,13 +475,15 @@ src/
     options/             the settings page
   background/            background logic, kept free of browser globals so it's testable
   agent/                 the agent loop, its tools, controls, loop guard and checkpoints
+  workflows/             saved workflows: recording, storage and replay
+  webmcp/                site tools (WebMCP): reading, listing and checking them, kept pure
   chat/                  message types and session storage
   llm/                   model creation, model lists, the network guard, error messages
   perception/            in the page: snapshots (walking the DOM, roles and names, frames, the
                          token budget, readable text), actions and their checks, and overlays
   safety/                the action policy and cross-site data tracking, kept pure for testing
   page/                  the panel side: current tab, site access, injection, screenshots,
-                         running actions and trusted input
+                         running actions, site tools and trusted input
   platform/              the small amount of browser-specific code
   shared/                provider settings, messaging types and helpers
   ui/                    shared theme and icons
@@ -569,7 +622,7 @@ Each choice below comes with its main trade-off.
 | 5 | Multiple tabs and task memory | ✅ Done |
 | 6 | Evaluation suite across models and browsers | ✅ Done |
 | 7 | Polish and release | ✅ Done |
-| 8 | Stretch: saved workflows, planning, WebMCP | |
+| 8 | Stretch: saved workflows, planning, WebMCP | 🟡 Saved workflows and WebMCP done |
 
 ## Privacy
 

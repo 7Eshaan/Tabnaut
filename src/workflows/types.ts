@@ -1,0 +1,70 @@
+/**
+ * Saved workflows: the steps of a task that went well, kept so the user can
+ * run it again. Elements are saved by role and name (`button "Sign in"`), not
+ * by ID, because IDs only last as long as the page they came from.
+ */
+import { z } from 'zod';
+
+/** Tools whose steps are replayed. Reading, notes, questions and `done` are left to the model. */
+export const REPLAYED_TOOLS = [
+  'click',
+  'type',
+  'select',
+  'scroll',
+  'press_key',
+  'navigate',
+  'back',
+  'wait_for',
+  'open_tab',
+  'switch_tab',
+  'close_tab',
+  'use_site_tool',
+] as const;
+
+export type ReplayedTool = (typeof REPLAYED_TOOLS)[number];
+
+/** Tools that gather information: a task that used them needs the model to finish. */
+export const GATHERING_TOOLS = new Set(['note', 'extract']);
+
+export const WORKFLOW_LIMITS = { workflows: 50, steps: 100, name: 80, prompt: 4000 } as const;
+
+const target = z.object({ name: z.string().min(1).max(400), nth: z.number().int().min(0) });
+
+export const workflowStepSchema = z.object({
+  tool: z.enum(REPLAYED_TOOLS),
+  /** The step's element, when it has one. */
+  target: target.optional(),
+  /** The tool's other arguments (never the element ID). */
+  input: z.record(z.string(), z.unknown()),
+  /** As the step log showed it. */
+  label: z.string().max(400),
+});
+
+export const workflowSchema = z.object({
+  version: z.literal(1),
+  id: z.string().min(1),
+  name: z.string().min(1).max(WORKFLOW_LIMITS.name),
+  /** The user's original request. */
+  prompt: z.string().min(1).max(WORKFLOW_LIMITS.prompt),
+  /** Where the task started (without the fragment); replay starts there. */
+  startUrl: z.string(),
+  steps: z.array(workflowStepSchema).min(1).max(WORKFLOW_LIMITS.steps),
+  /**
+   * `summary`: the steps are the whole task, so replay needs no model.
+   * `model`: the task gathered information or answered a question, so the model
+   * finishes it from where the steps leave off.
+   */
+  finish: z.enum(['summary', 'model']),
+  createdAt: z.number(),
+});
+
+export type WorkflowStep = z.infer<typeof workflowStepSchema>;
+export type Workflow = z.infer<typeof workflowSchema>;
+
+/** What a finished task leaves for "Save as workflow" (kept on its reply). */
+export interface WorkflowDraft {
+  prompt: string;
+  startUrl: string;
+  steps: WorkflowStep[];
+  finish: Workflow['finish'];
+}

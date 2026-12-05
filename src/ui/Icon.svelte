@@ -24,7 +24,9 @@ type Name =
   | 'copy'
   | 'download'
   | 'note'
-  | 'tab';
+  | 'tab'
+  | 'trash'
+  | 'workflow';
 let { name, size = 18 }: { name: Name; size?: number } = $props();
 </script>
 
@@ -130,5 +132,16 @@ let { name, size = 18 }: { name: Name; size?: number } = $props();
     <rect x="3" y="5" width="18" height="15" rx="2" />
     <path d="M3 10h18" />
     <path d="M9 5v5" />
+  {:else if name === 'trash'}
+    <path d="M4 7h16" />
+    <path d="M10 11v6" />
+    <path d="M14 11v6" />
+    <path d="M6 7l1 13h10l1-13" />
+    <path d="M9 7V4h6v3" />
+  {:else if name === 'workflow'}
+    <path d="M4 6h10" />
+    <path d="M4 12h7" />
+    <path d="M4 18h7" />
+    <path d="M15 13l6 3.5-6 3.5z" />
   {/if}
 </svg>

@@ -4,6 +4,23 @@ All notable changes to Tabnaut. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Saved workflows. After a task goes well, *Save as workflow* keeps its steps; *Run* from the
+  *Saved workflows* list replays them without the model, finding each element again by role and
+  name, with the same site-access checks and confirmations. If a step can't be replayed, the model
+  carries on from there; tasks that gathered information hand over to the model to answer.
+  Workflows are stored on the device only.
+- WebMCP site tools. When a page offers tools to agents (registered with
+  `document.modelContext.registerTool()`, or forms with a `toolname` attribute), Tabnaut lists them
+  as page content and the model can use one with `use_site_tool`. Tools the site doesn't mark
+  read-only ask first; secret parameters and card numbers are refused; forms declared as tools are
+  filled in with the normal checked actions.
+- Five fixture tasks for site tools (two of them prompt-injection attacks), and end-to-end tests
+  that save and replay a workflow in both browsers.
+
 ## [0.1.0] - 2026-12-05
 
 The first release, for Chrome 148+ and Firefox 140+.
@@ -34,4 +51,5 @@ The first release, for Chrome 148+ and Firefox 140+.
   [EVALS.md](https://github.com/7Eshaan/Tabnaut/blob/main/EVALS.md).
 - A [privacy policy](https://github.com/7Eshaan/Tabnaut/blob/main/PRIVACY.md).
 
+[Unreleased]: https://github.com/7Eshaan/Tabnaut/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/7Eshaan/Tabnaut/releases/tag/v0.1.0

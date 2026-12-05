@@ -26,6 +26,7 @@ import {
   requestSiteAccess,
   watchPermissions,
 } from '@/page/site-access';
+import { SiteTools } from '@/page/site-tools';
 import { DebuggerInput, debuggerApi } from '@/page/trusted-input';
 import type { ConfirmRequest } from '@/safety/policy';
 import { Provenance } from '@/safety/provenance';
@@ -40,10 +41,16 @@ import {
 } from '@/shared/providers';
 import { loadSettings, watchSettings } from '@/shared/settings-store';
 import Icon from '@/ui/Icon.svelte';
+import { WorkflowRecorder } from '@/workflows/record';
+import { runWorkflow } from '@/workflows/replay';
+import { deleteWorkflow, loadWorkflows, saveWorkflow, watchWorkflows } from '@/workflows/store';
+import type { Workflow } from '@/workflows/types';
 import Inspector from './Inspector.svelte';
 import ResultTable from './ResultTable.svelte';
 import RunBar, { type AgentPrompt } from './RunBar.svelte';
+import SaveWorkflow from './SaveWorkflow.svelte';
 import SiteBar from './SiteBar.svelte';
+import Workflows from './Workflows.svelte';
 
 type Status =
   | { state: 'checking' }
@@ -71,6 +78,10 @@ let scroller = $state<HTMLElement>();
 let access = $state<PageAccess>({ state: 'no-tab' });
 let allSites = $state(false);
 let inspecting = $state(false);
+let showWorkflows = $state(false);
+let workflows = $state<Workflow[]>([]);
+/** The reply whose "Save as workflow" form is open. */
+let saving = $state<string | null>(null);
 let control = $state<RunControl | null>(null);
 let runState = $state<RunState>('running');
 let runStatus = $state('');
@@ -85,6 +96,7 @@ const reader = new PageReader();
 const debuggerAccess = debuggerApi();
 const trustedInput = debuggerAccess ? new DebuggerInput(debuggerAccess) : null;
 const actor = new PageActor(reader, () => (settings.agent.trustedInput ? trustedInput : null));
+const siteTools = new SiteTools(reader);
 
 const resolved: ResolveResult = $derived(resolveProvider(settings));
 const busy = $derived(control !== null);
@@ -112,12 +124,15 @@ onMount(() => {
     if (!control) interrupted = checkpoint;
   });
   void refreshAccess();
+  void loadWorkflows().then((loaded) => (workflows = loaded));
+  const stopWorkflows = watchWorkflows((changed) => (workflows = changed));
   const stopSettings = watchSettings((changed) => (settings = changed));
   const stopTab = watchCurrentTab(() => void refreshAccess());
   const stopPermissions = watchPermissions(() => void refreshAccess());
   const forget = (tabId: number) => reader.forget(tabId);
   browser.tabs.onRemoved.addListener(forget);
   return () => {
+    stopWorkflows();
     stopSettings();
     stopTab();
     stopPermissions();
@@ -234,18 +249,23 @@ interface StartOptions {
   history: ChatMessage[];
   task: string;
   tabId: number;
+  /** The tab's address when the task was sent (where a saved workflow starts). */
+  startUrl?: string;
   resume?: { messages: AgentCheckpoint['messages']; steps: number; tabs?: AgentCheckpoint['tabs'] };
+  /** Run this saved workflow instead of asking the model from the start. */
+  workflow?: Workflow;
 }
 
-async function startRun({ history, task, tabId, resume }: StartOptions) {
+async function startRun({ history, task, tabId, startUrl = '', resume, workflow }: StartOptions) {
   if (!resolved.ok || control) return;
   const provider = resolved.provider;
+  const modelLabel = `${PROVIDERS[provider.id].label} · ${provider.model}`;
   const reply: ChatMessage = {
     id: crypto.randomUUID(),
     role: 'assistant',
     text: '',
     status: 'streaming',
-    model: `${PROVIDERS[provider.id].label} · ${provider.model}`,
+    model: workflow ? 'Saved workflow' : modelLabel,
     activity: [],
   };
   // The cost meter: the user's price for this model, a built-in one, or free for local servers.
@@ -269,12 +289,16 @@ async function startRun({ history, task, tabId, resume }: StartOptions) {
   const provenance = new Provenance();
   for (const message of history) if (message.role === 'user') provenance.addUser(message.text);
 
+  // A new task's steps are recorded, so it can be saved as a workflow if it goes well.
+  const recorder = resume || workflow ? null : new WorkflowRecorder();
+
   const host = new BrowserHost({
     tabId,
     ...(resume?.tabs ? { tabs: resume.tabs } : {}),
     browserName,
     reader,
     actor,
+    siteTools,
     control: run,
     requestAccess: ({ host: siteHost, url }) => {
       addActivity(live, {
@@ -327,13 +351,26 @@ async function startRun({ history, task, tabId, resume }: StartOptions) {
     if (state !== 'stopped') void host.setPaused(state !== 'running');
   });
 
-  try {
-    const outcome = await runAgent({
+  const onStep = (event: StepEvent) => {
+    updateActivity(live, event, host);
+    if (!recorder) return;
+    if (event.type === 'call') {
+      const label = describeStep(event.tool, event.input, (id) => host.lineFor(id));
+      recorder.call(event.id, event.tool, event.input, label, (id) => host.targetOf(id));
+    } else {
+      recorder.result(event.id, event.type === 'result' && event.ok);
+    }
+  };
+
+  const agent = async (taskNote?: string) => {
+    live.model = modelLabel;
+    return runAgent({
       model: await createModel(provider),
       history,
       host,
       control: run,
       ...(resume ? { resume: { messages: resume.messages, steps: resume.steps } } : {}),
+      ...(taskNote ? { taskNote } : {}),
       events: {
         onText: (delta) => {
           live.text += delta;
@@ -348,7 +385,7 @@ async function startRun({ history, task, tabId, resume }: StartOptions) {
             status: 'done',
           });
         },
-        onStep: (event) => updateActivity(live, event, host),
+        onStep,
         onCheckpoint: (saved, steps) =>
           saveCheckpoint({
             tabId,
@@ -365,12 +402,23 @@ async function startRun({ history, task, tabId, resume }: StartOptions) {
         },
       },
     });
+  };
+
+  try {
+    const outcome = workflow
+      ? await runWorkflow({ workflow, host, control: run, onStep, runModel: agent })
+      : await agent();
     live.text = outcome.text;
     if (outcome.table) live.table = outcome.table;
     live.status = 'done';
     if (outcome.status === 'step-limit' || outcome.status === 'stuck')
       live.outcome = outcome.status;
     else if (outcome.success === false) live.outcome = 'failed';
+    if (recorder && !live.outcome) {
+      const answered = outcome.status === 'answered' || Boolean(outcome.table);
+      const draft = recorder.draft(task, startUrl, answered);
+      if (draft) live.draft = draft;
+    }
   } catch (error) {
     if (run.signal.aborted) {
       live.status = 'stopped';
@@ -421,7 +469,47 @@ async function send() {
     { id: crypto.randomUUID(), role: 'user', text, status: 'done' } satisfies ChatMessage,
   ];
   messages = history;
-  await startRun({ history, task: text, tabId: tab?.id ?? -1 });
+  await startRun({ history, task: text, tabId: tab?.id ?? -1, startUrl: tab?.url ?? '' });
+}
+
+/** Runs a saved workflow in the current tab, as a new request in the chat. */
+async function runSaved(workflow: Workflow) {
+  if (!resolved.ok || busy) return;
+  showWorkflows = false;
+  const tab = await currentTab();
+  const history = [
+    ...messages,
+    {
+      id: crypto.randomUUID(),
+      role: 'user',
+      text: workflow.prompt,
+      status: 'done',
+      workflow: workflow.name,
+    } satisfies ChatMessage,
+  ];
+  messages = history;
+  await startRun({ history, task: workflow.prompt, tabId: tab?.id ?? -1, workflow });
+}
+
+async function saveDraft(message: ChatMessage, name: string) {
+  const draft = message.draft;
+  if (!draft) return;
+  await saveWorkflow({
+    version: 1,
+    id: crypto.randomUUID(),
+    name,
+    ...$state.snapshot(draft),
+    createdAt: Date.now(),
+  });
+  message.savedAs = name;
+  saving = null;
+  announcement = `Saved the workflow ${name}.`;
+  void saveChat($state.snapshot(messages));
+}
+
+function toggleWorkflows() {
+  showWorkflows = !showWorkflows;
+  if (showWorkflows) inspecting = false;
 }
 
 function resumeInterrupted() {
@@ -548,9 +636,23 @@ const OUTCOME_TAGS = {
       aria-label="Inspect page"
       aria-pressed={inspecting}
       title="What Tabnaut sees on this page"
-      onclick={() => (inspecting = !inspecting)}
+      onclick={() => {
+        inspecting = !inspecting;
+        if (inspecting) showWorkflows = false;
+      }}
     >
       <Icon name="scan" />
+    </button>
+    <button
+      class="icon"
+      class:active={showWorkflows}
+      type="button"
+      aria-label="Saved workflows"
+      aria-pressed={showWorkflows}
+      title="Saved workflows"
+      onclick={toggleWorkflows}
+    >
+      <Icon name="workflow" />
     </button>
     <button class="icon" type="button" aria-label="New chat" title="New chat" onclick={newChat}>
       <Icon name="new-chat" />
@@ -569,6 +671,19 @@ const OUTCOME_TAGS = {
   <main class="scroll" bind:this={scroller}>
     {#if inspecting}
       <Inspector {access} {reader} {allSites} onclose={() => (inspecting = false)} />
+    {:else if showWorkflows}
+      <Workflows
+        {workflows}
+        canRun={resolved.ok && !busy}
+        why={!resolved.ok
+          ? 'Set up a model in Settings first.'
+          : busy
+            ? 'Tabnaut is busy with a task.'
+            : ''}
+        onrun={(workflow) => void runSaved(workflow)}
+        ondelete={(id) => void deleteWorkflow(id)}
+        onclose={() => (showWorkflows = false)}
+      />
     {:else if messages.length === 0}
       <section class="welcome">
         <img class="hero" src={icon} alt="" width="64" height="64">
@@ -608,6 +723,11 @@ const OUTCOME_TAGS = {
             <span class="visually-hidden">{message.role === 'user' ? 'You:' : 'Tabnaut:'}</span>
             {#if message.role === 'assistant' && message.model}
               <span class="author">{message.model}</span>
+            {/if}
+            {#if message.workflow}
+              <span class="author" data-testid="workflow-tag"
+                >Saved workflow: {message.workflow}</span
+              >
             {/if}
             {#if message.activity?.length}
               <ul class="activity">
@@ -656,6 +776,23 @@ const OUTCOME_TAGS = {
             {/if}
             {#if message.outcome}
               <span class="tag" data-testid="outcome">{OUTCOME_TAGS[message.outcome]}</span>
+            {/if}
+            {#if message.draft && message.status === 'done' && !message.outcome}
+              {#if message.savedAs}
+                <span class="saved" data-testid="saved-as"
+                  >Saved as workflow “{message.savedAs}”</span
+                >
+              {:else if saving === message.id}
+                <SaveWorkflow
+                  draft={message.draft}
+                  onsave={(name) => void saveDraft(message, name)}
+                  oncancel={() => (saving = null)}
+                />
+              {:else}
+                <button class="save-link" type="button" onclick={() => (saving = message.id)}>
+                  <Icon name="workflow" size={13} /> Save as workflow
+                </button>
+              {/if}
             {/if}
             {#if message.status === 'stopped'}
               <span class="tag">Stopped</span>
@@ -931,6 +1068,22 @@ h1 {
 
 .activity li[data-kind="finding"] {
   color: var(--text);
+}
+
+.save-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.saved {
+  display: block;
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--ok);
 }
 
 .tag {

@@ -31,6 +31,7 @@ function fakeHost(overrides: Partial<AgentHost> = {}) {
     openTab: async (url) => ({ text: `Opened ${url} in tab 2.`, url, changed: true }),
     switchTab: async (tab) => ({ text: `Switched to tab ${tab}.`, changed: true }),
     closeTab: async (tab) => ({ text: `Closed tab ${tab}.` }),
+    useSiteTool: async (name) => ({ text: `Used the site tool "${name}".`, changed: true }),
     ...overrides,
   };
   return { host, actions };

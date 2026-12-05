@@ -541,3 +541,42 @@ test('agent controls: stop ends a task at once and clears the page', async ({
   await driver.wait(async () => (await overlayCount(driver, pageHandle)) === 0, 3000);
   expect(await driver.findElements(By.css('[data-testid="run-controls"]'))).toHaveLength(0);
 });
+
+test('saved workflows: a finished task is saved and runs again without the model', async ({
+  driver,
+  llm,
+  site,
+}) => {
+  const signup = AGENT_TASKS.find((task) => task.name === 'react-signup') as AgentTask;
+  await setMockModel(driver, llm);
+  const pageHandle = await openPanelFor(driver, site.url('react-form.html'), true);
+  await sendTask(driver, signup.prompt);
+  await finishTask(driver, { confirm: 'allow' });
+  await driver.findElement(By.xpath('//button[normalize-space()="Save as workflow"]')).click();
+  const name = await driver.wait(until.elementLocated(By.css('#workflow-name')), 5000);
+  await name.clear();
+  await name.sendKeys('Sign up Ada', Key.ENTER);
+  await waitForText(driver, '[data-testid="saved-as"]', /Saved as workflow “Sign up Ada”/);
+
+  // A fresh page and a new chat, then run it from the list.
+  const panelHandle = await driver.getWindowHandle();
+  await driver.switchTo().window(pageHandle);
+  await driver.navigate().refresh();
+  await driver.switchTo().window(panelHandle);
+  await driver.findElement(By.css('button[aria-label="New chat"]')).click();
+  await driver.findElement(By.css('button[aria-label="Saved workflows"]')).click();
+  await waitForText(driver, '[data-testid="workflow"]', /Sign up Ada[\s\S]*6 steps/);
+  const before = llm.requests.length;
+  await driver.findElement(By.css('button[aria-label="Run Sign up Ada"]')).click();
+  const confirms = await finishTask(driver, { confirm: 'allow' });
+  expect(confirms.join('\n')).toMatch(/Click button "Create account"/);
+  await waitForText(
+    driver,
+    '[data-testid="message"] .text',
+    /Ran the saved workflow “Sign up Ada”: 6 steps, without calling the model\./,
+  );
+  expect(await pageText(driver, pageHandle)).toMatch(
+    /Email: ada@example\.com · Country: Japan · Plan: pro · Newsletter: yes/,
+  );
+  expect(llm.requests.length).toBe(before);
+});

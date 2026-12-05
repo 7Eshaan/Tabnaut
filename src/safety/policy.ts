@@ -252,3 +252,50 @@ export function assessNavigate(url: string, context: PolicyContext): Verdict {
   }
   return ALLOW;
 }
+
+/** A site tool (WebMCP) as the policy sees it. */
+export interface SiteToolFacts {
+  name: string;
+  title?: string;
+  description: string;
+  /** The site says the tool only reads. */
+  readOnly: boolean;
+}
+
+/**
+ * Whether calling a site's own script tool can go ahead. A tool the site marks
+ * read-only runs without asking, unless its name says otherwise: the hint comes
+ * from the site, so it can only spare the user questions about that site's own
+ * tools. Data from other sites in the arguments is checked separately.
+ */
+export function assessSiteTool(
+  tool: SiteToolFacts,
+  args: string[],
+  context: PolicyContext,
+): Verdict {
+  const named = riskFromName(`${tool.name.replace(/[_.-]+/g, ' ')} ${tool.title ?? ''}`);
+  const about = tool.description
+    ? [
+        `The site describes it as: “${tool.description.length > 150 ? `${tool.description.slice(0, 149)}…` : tool.description}”`,
+      ]
+    : [];
+  const details = [`Tool: ${tool.name}`, ...args, ...about];
+  if (named) return { decision: 'confirm', ...named, details };
+  if (!tool.readOnly) {
+    return {
+      decision: 'confirm',
+      kind: 'submit',
+      reason: 'This runs an action the site offers to agents, which may change something there.',
+      details,
+    };
+  }
+  if (context.approval === 'every') {
+    return {
+      decision: 'confirm',
+      kind: 'every',
+      reason: 'You asked Tabnaut to check every step.',
+      details,
+    };
+  }
+  return ALLOW;
+}

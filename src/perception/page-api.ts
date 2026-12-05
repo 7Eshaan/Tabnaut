@@ -11,9 +11,10 @@ import { LabelOverlay } from './overlay';
 import { readable } from './readable';
 import { ElementRegistry } from './registry';
 import type { PerceptionApi } from './types';
+import { toolForms } from './webmcp';
 
 /** Bump when the API changes, so a reloaded extension replaces an old copy. */
-export const API_VERSION = 3;
+export const API_VERSION = 4;
 
 function randomKey(): string {
   // crypto.randomUUID needs a secure context; plain-http pages don't have one.
@@ -101,6 +102,7 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
       if (element) agentOverlay.highlight(element, label);
     },
     working: (state) => agentOverlay.setWorking(state),
+    toolForms: () => toolForms(doc, registry),
   };
 }
 

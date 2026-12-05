@@ -41,6 +41,7 @@ describe.skipIf(!model)('live Ollama', { timeout: 120_000 }, () => {
       openTab: noPage,
       switchTab: noPage,
       closeTab: noPage,
+      useSiteTool: noPage,
     };
     const { text } = await runAgent({
       model: llm,

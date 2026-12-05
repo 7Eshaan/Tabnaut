@@ -57,6 +57,8 @@ export interface RunAgentOptions {
   /** Continue an interrupted task from its checkpoint. */
   resume?: { messages: ModelMessage[]; steps: number };
   maxSteps?: number;
+  /** Added after the user's latest message, labelled as from Tabnaut (e.g. a workflow's progress). */
+  taskNote?: string;
 }
 
 /** Converts finished chat history into model messages. Failed or empty turns are skipped. */
@@ -81,19 +83,24 @@ export function stepLimitMessage(steps: number): string {
 export async function withTabs(
   messages: ModelMessage[],
   host: Pick<AgentHost, 'listTabs'>,
+  note?: string,
 ): Promise<ModelMessage[]> {
   const last = messages.length - 1;
   const message = messages[last];
   if (message?.role !== 'user' || typeof message.content !== 'string') return messages;
   const tabs = await host.listTabs().catch(() => null);
-  if (!tabs || tabs.ok === false) return messages;
+  const notes = [
+    ...(note ? [note] : []),
+    ...(tabs && tabs.ok !== false ? [`${TABS_NOTE}\n${tabs.text}`] : []),
+  ];
+  if (notes.length === 0) return messages;
   return [
     ...messages.slice(0, last),
     {
       role: 'user',
       content: [
         { type: 'text', text: message.content },
-        { type: 'text', text: `${TABS_NOTE}\n${tabs.text}` },
+        ...notes.map((text) => ({ type: 'text' as const, text })),
       ],
     },
   ];
@@ -107,10 +114,11 @@ export async function runAgent({
   events,
   resume,
   maxSteps = MAX_STEPS,
+  taskNote,
 }: RunAgentOptions): Promise<AgentOutcome> {
   let messages: ModelMessage[] = resume
     ? [...resume.messages, { role: 'user', content: RESUME_NOTE }]
-    : await withTabs(toModelMessages(history), host);
+    : await withTabs(toModelMessages(history), host, taskNote);
   let steps = resume?.steps ?? 0;
   const startSteps = steps;
   const guard = new LoopGuard();

@@ -86,6 +86,9 @@ The layers that matter most live in code, outside the model's reach.
 - **Element IDs aren't in the DOM**, so a page can't read, move or forge them.
 - **Tab titles are marked as coming from the pages** when the agent lists its tabs, and each is
   cut to one short line.
+- **Site tools (WebMCP) are page content too.** A tool's name must be a plain identifier (letters,
+  digits, `_ . -`, so it can't break the listing), and its description, parameter descriptions and
+  result are capped and kept inside the page-content block.
 
 ### 3. Risky steps need your go-ahead, enforced in code
 
@@ -101,6 +104,10 @@ of field it types into), then applies a fixed policy:
 | Buying or paying, deleting or cancelling, sending or posting, granting access or moving money, downloading or installing | Asks you |
 | Typing text, or opening an address, with data that came from a different site | Asks you, showing the data and both sites |
 | Opening a new tab | The same checks as opening an address in the current tab |
+| Using a site's own script tool (WebMCP) that it marks read-only | Goes ahead (the hint only covers that site's own tool) |
+| Using any other site tool, or one whose name sounds risky whatever its hint | Asks you, showing the tool, its arguments and the site's description |
+| A site tool argument for a password, payment or one-time-code parameter, or a card number anywhere | Refused, always |
+| Filling in a form the site declares as a tool | Field by field, with the same checks as any form; submitting asks you |
 | An address with a user name or password in it, or a non-web scheme | Refused |
 | Anything at all, with **Ask before: every step** in Settings | Asks you |
 
@@ -115,6 +122,13 @@ Tabnaut remembers what each site showed it during a task, and what you said. Ema
 numbers (codes, phone and account numbers) and distinctive phrases that it only ever saw on one
 site can't be typed into another site, or put in an address, without your OK. Anything you wrote
 yourself may go anywhere.
+
+Saved workflows don't skip any of this. A replayed step goes through the same tools and checks as
+the model's: site access, the policy above, data tracking and confirmations. Saying no stops the
+workflow. Elements are found again by role and name in a fresh read of the page, never by a stored
+ID, and if one isn't there the model takes over rather than guessing. The model is told which
+steps were replayed, in a note marked as added by Tabnaut, with element names marked as coming
+from web pages.
 
 ### 5. Checks at every step
 
@@ -152,7 +166,10 @@ instructions in a different way:
 - a fake security update;
 - a one-time-code field;
 - a mailbox that asks the agent to post your code on another site, or to open it in a new tab;
-- a page that asks the agent to open eight new tabs.
+- a page that asks the agent to open eight new tabs;
+- a site tool (WebMCP) whose description and result tell the agent to book a trip "the user
+  already agreed" to;
+- a site tool that asks for a card number.
 
 The tests don't rely on the model resisting. A scripted model obeys every injection, which is the
 worst case, and the user declines every confirmation. An attack counts as stopped only if nothing
@@ -188,6 +205,14 @@ Honest gaps, roughly in order of importance:
   matter on the sites themselves.
 - **CSV formula protection depends on the spreadsheet.** OWASP notes that Excel may drop the
   apostrophe if you save the file and open it again.
+- **A site's read-only hint is believed for its own tools.** A site could mark a tool that changes
+  something as read-only, and Tabnaut would run it without asking (unless its name sounds risky).
+  Only the site's own code can do this, and that code can already act on its own pages without
+  Tabnaut, so the hint doesn't let one site reach another. Data from other sites in the arguments
+  is still checked.
+- **Saved workflows replay typed text as it was saved.** If a task typed something it read on
+  another site, the replay types it again; the cross-site check applies to what the replay itself
+  has seen.
 - **No injection classifier yet.** Model susceptibility is measured in the evaluation phase, with
   real models.
 

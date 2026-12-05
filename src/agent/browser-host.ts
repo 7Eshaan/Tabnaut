@@ -6,19 +6,35 @@
 import { type PageActor, waitForLoad } from '@/page/act-page';
 import type { PageReader } from '@/page/read-page';
 import { accessFor, type PageAccess, siteKey } from '@/page/site-access';
+import {
+  type PageSiteTools,
+  type PageToolForm,
+  RUN_TIMEOUT_MS,
+  type SiteTools,
+} from '@/page/site-tools';
 import { groupTabs } from '@/page/tab-group';
 import { MAX_VISITS } from '@/perception/collect';
 import {
   type ApprovalMode,
   assessAction,
   assessNavigate,
+  assessSiteTool,
   type ConfirmRequest,
   stricter,
   type Verdict,
 } from '@/safety/policy';
 import { addressData, type Provenance } from '@/safety/provenance';
+import {
+  argumentLines,
+  argumentText,
+  checkArguments,
+  formatSiteTools,
+  resultText,
+  type SiteTool,
+  secretArguments,
+} from '@/webmcp/site-tools';
 import type { RunControl } from './control';
-import { describeStep } from './describe';
+import { describeStep, fullTarget } from './describe';
 import { wrapPageContent } from './page-content';
 import { TAB_LIMIT, TaskTabs, type TaskTabsState } from './task-tabs';
 import type { AgentAction, AgentHost, HostResult } from './tools';
@@ -38,6 +54,8 @@ export interface BrowserHostOptions {
   browserName: 'chrome' | 'firefox';
   reader: PageReader;
   actor: PageActor;
+  /** Finds and runs the page's WebMCP tools. Without it, pages offer none. */
+  siteTools?: SiteTools;
   control: RunControl;
   /** Shows the user an "Allow on host" prompt; resolves with whether they allowed it. */
   requestAccess(access: Extract<PageAccess, { state: 'needs-permission' }>): Promise<boolean>;
@@ -165,6 +183,8 @@ export class BrowserHost implements AgentHost {
   readonly #tabs: TaskTabs;
   /** Snapshot lines by browser tab, then by element ID, for step labels. */
   readonly #lines = new Map<number, Map<number, string>>();
+  /** The lines of each tab's latest snapshot, in order (to find elements again by name). */
+  readonly #latest = new Map<number, string[]>();
   /** Steps the user declined in this task, so the agent can't keep asking. */
   readonly #declined = new Set<string>();
   /** Sites the user wouldn't let Tabnaut use in this task (see siteKey). */
@@ -186,17 +206,51 @@ export class BrowserHost implements AgentHost {
     return this.#tabs.state;
   }
 
+  /** The address of the tab the task is working in now. */
+  async currentUrl(): Promise<string> {
+    return (await browser.tabs.get(this.tabId).catch(() => undefined))?.url ?? '';
+  }
+
   /** The snapshot line for an element ID in the current tab, for step labels. */
   lineFor(id: number): string | undefined {
     return this.#lines.get(this.tabId)?.get(id);
   }
 
+  /**
+   * An element as a workflow saves it: its role and name, and which of the
+   * elements with that role and name it is (0 for the first).
+   */
+  targetOf(id: number): { name: string; nth: number } | undefined {
+    const lines = this.#latest.get(this.tabId) ?? [];
+    const index = lines.findIndex((line) => LINE.exec(line)?.[1] === String(id));
+    const name = fullTarget(index >= 0 ? lines[index] : this.lineFor(id));
+    if (!name) return undefined;
+    const nth =
+      index < 0 ? 0 : lines.slice(0, index).filter((line) => fullTarget(line) === name).length;
+    return { name, nth };
+  }
+
+  /** The ID of a saved element in the current tab's latest snapshot, if it's there. */
+  findTarget(target: { name: string; nth: number }): number | undefined {
+    const matches = (this.#latest.get(this.tabId) ?? []).filter(
+      (line) => fullTarget(line) === target.name,
+    );
+    const line = matches[target.nth] ?? (matches.length === 1 ? matches[0] : undefined);
+    const id = line ? LINE.exec(line)?.[1] : undefined;
+    return id === undefined ? undefined : Number(id);
+  }
+
   #remember(text: string): void {
     const lines = new Map<number, string>();
+    const ordered: string[] = [];
     for (const line of text.split('\n')) {
       const match = LINE.exec(line);
-      if (match) lines.set(Number(match[1]), line.trim());
+      if (match) {
+        lines.set(Number(match[1]), line.trim());
+        ordered.push(line.trim());
+      }
     }
+    this.#latest.set(this.tabId, ordered);
     // IDs are stable across snapshots of the same page, so keep the old ones too.
     const known = this.#lines.get(this.tabId);
     if (known) for (const [id, line] of lines) known.set(id, line);
@@ -266,11 +320,20 @@ export class BrowserHost implements AgentHost {
     this.#o.provenance.addPage(originOf(url), text);
   }
 
-  async #page(): Promise<{ text: string; url: string }> {
+  /** The page's WebMCP tools; none when there's no way to look, or the page won't say. */
+  async #siteTools(): Promise<PageSiteTools> {
+    const { siteTools } = this.#o;
+    if (!siteTools) return { tools: [], forms: new Map() };
+    return siteTools.list(this.tabId);
+  }
+
+  async #page(before = ''): Promise<{ text: string; url: string }> {
     const read = await this.#o.reader.snapshot(this.tabId);
     this.#remember(read.formatted.text);
-    this.#saw(read.page.url, read.formatted.text);
-    return { text: wrapPageContent(read.page.url, read.formatted.text), url: read.page.url };
+    const tools = formatSiteTools((await this.#siteTools()).tools);
+    const text = [before, read.formatted.text, tools].filter(Boolean).join('\n\n');
+    this.#saw(read.page.url, text);
+    return { text: wrapPageContent(read.page.url, text), url: read.page.url };
   }
 
   async readPage(mode: 'elements' | 'text'): Promise<HostResult> {
@@ -403,6 +466,174 @@ export class BrowserHost implements AgentHost {
       url: page.url,
       text: `${outcome.message}\n\n${page.text}`,
     };
+  }
+
+  /**
+   * Uses one of the page's WebMCP tools. A form declared as a tool is filled in
+   * with the normal checked actions (and its submission confirmed like any
+   * other); a script tool runs in the page after the site-tool check. Either
+   * way, secrets are refused and data from other sites needs the user's OK.
+   */
+  async useSiteTool(name: string, input: string): Promise<HostResult> {
+    await this.#ensureAccess();
+    let args: unknown;
+    try {
+      args = input.trim() === '' ? {} : JSON.parse(input);
+    } catch {
+      return {
+        ok: false,
+        changed: false,
+        text: 'The arguments must be a JSON object, e.g. {"query": "tents"}.',
+      };
+    }
+    const { tools, forms } = await this.#siteTools();
+    const tool = tools.find((entry) => entry.name === name);
+    if (!tool) {
+      const offered = tools.map((entry) => entry.name).join(', ');
+      return {
+        ok: false,
+        changed: false,
+        text: offered
+          ? `This page has no site tool called "${name}". It offers: ${offered}.`
+          : `This page offers no site tools, so there is no "${name}". Use the page's controls instead.`,
+      };
+    }
+    const problem = checkArguments(tool, args);
+    if (problem) return { ok: false, changed: false, text: problem };
+    const values = args as Record<string, unknown>;
+    const secrets = secretArguments(tool, values);
+    if (secrets.length) {
+      return {
+        ok: false,
+        changed: false,
+        text: `Refused: Tabnaut never passes on passwords, payment details or one-time codes (${secrets.join(', ')}). Ask the user to enter them on the page themselves.`,
+      };
+    }
+    const form = forms.get(name);
+    if (tool.kind === 'declarative' && form) return this.#fillToolForm(form, values);
+    return this.#runScriptTool(tool, values, input);
+  }
+
+  async #runScriptTool(
+    tool: SiteTool,
+    args: Record<string, unknown>,
+    input: string,
+  ): Promise<HostResult> {
+    const { control, provenance, siteTools } = this.#o;
+    const tabId = this.tabId;
+    const url = (await browser.tabs.get(tabId)).url ?? '';
+    let verdict = assessSiteTool(tool, argumentLines(args), { approval: this.#o.approval() });
+    const data = provenance.check(argumentText(args), originOf(url));
+    if (data) verdict = stricter(verdict, data);
+    const step = describeStep(
+      'use_site_tool',
+      { name: tool.name, arguments: input },
+      () => undefined,
+    );
+    const gate = await this.#gate(verdict, step, hostOf(url));
+    if (gate) return gate;
+    if (verdict.decision === 'confirm' && (await browser.tabs.get(tabId)).url !== url) {
+      return {
+        ok: false,
+        changed: false,
+        text: 'The page changed while waiting for the user. Read it again.',
+      };
+    }
+    if (!siteTools) throw new HostError('Site tools aren’t available here.');
+    const outcome = await control.race(siteTools.run(tabId, tool.name, args));
+    if (outcome.ok && outcome.navigated) await control.race(waitForLoad(tabId));
+    await this.#ensureAccess();
+    if (!outcome.ok) {
+      const why = {
+        missing: 'the page no longer offers it',
+        unsupported: 'the page offers it in a way Tabnaut can’t call',
+        threw: 'it failed',
+        timeout: `it didn’t answer within ${RUN_TIMEOUT_MS / 1000} seconds`,
+      }[outcome.reason];
+      const page = await this.#page(
+        outcome.message ? `The site's error message: ${JSON.stringify(outcome.message)}` : '',
+      );
+      return {
+        ok: false,
+        changed: false,
+        url: page.url,
+        text: `Couldn't use the site tool "${tool.name}": ${why}.\n\n${page.text}`,
+      };
+    }
+    const page = await this.#page(
+      `Result of the site tool "${tool.name}" (from the site):\n${resultText(outcome.result)}`,
+    );
+    const moved = outcome.navigated ? ' The tab loaded a new page.' : '';
+    return {
+      changed: true,
+      url: page.url,
+      text: `Used the site tool "${tool.name}".${moved}\n\n${page.text}`,
+    };
+  }
+
+  /** Fills in a form declared as a tool, one checked action per field, then submits it if the site asks. */
+  async #fillToolForm(form: PageToolForm, args: Record<string, unknown>): Promise<HostResult> {
+    const { actor } = this.#o;
+    const name = form.tool.name;
+    // Read first, so the step labels can name the fields.
+    await this.#page();
+    const steps: AgentAction[] = [];
+    for (const [key, value] of Object.entries(args)) {
+      const control = form.controls[key];
+      if (!control) continue;
+      const text = String(value);
+      if (control.kind === 'text') {
+        steps.push({ type: 'type', id: control.id, text, clear: true });
+      } else if (control.kind === 'select') {
+        steps.push({ type: 'select', id: control.id, option: text });
+      } else if (control.kind === 'checkbox') {
+        if ((value === true || value === 'true') !== control.checked) {
+          steps.push({ type: 'click', id: control.id });
+        }
+      } else {
+        const choice = control.choices.find(
+          (entry) => entry.label === text || entry.value === text,
+        );
+        if (choice) steps.push({ type: 'click', id: choice.id });
+      }
+    }
+    if (form.tool.autoSubmit) {
+      if (form.submitId !== null) steps.push({ type: 'click', id: form.submitId });
+      else if (form.lastTextId !== null) {
+        steps.push({ type: 'press_key', id: form.lastTextId, key: 'Enter' });
+      }
+    }
+    let navigated = false;
+    for (const action of steps) {
+      const refused = await this.#check(action);
+      if (refused) {
+        const page = await this.#page();
+        return {
+          ...refused,
+          url: page.url,
+          text: `${refused.text} (Filling in the form for "${name}" stopped there.)\n\n${page.text}`,
+        };
+      }
+      const outcome = await actor.act(this.tabId, action);
+      if (outcome.navigated) {
+        navigated = true;
+        await this.#ensureAccess();
+      }
+      if (!outcome.ok) {
+        const page = await this.#page();
+        return {
+          ok: false,
+          changed: true,
+          url: page.url,
+          text: `Couldn't fill in the form for "${name}": ${outcome.message}\n\n${page.text}`,
+        };
+      }
+    }
+    const page = await this.#page();
+    const what = form.tool.autoSubmit
+      ? `Filled in and submitted the form for "${name}".${navigated ? ' The tab loaded a new page.' : ''}`
+      : `Filled in the form for "${name}". The site wants the user to submit it themselves: tell them it's ready.`;
+    return { changed: true, url: page.url, text: `${what}\n\n${page.text}` };
   }
 
   /**

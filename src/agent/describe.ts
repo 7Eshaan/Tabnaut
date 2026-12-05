@@ -19,6 +19,14 @@ export function targetFromLine(line: string | undefined): string | undefined {
   return `${match[1]}${name}`;
 }
 
+/** `[12] button "Sign in" disabled` → `button "Sign in"`, the name in full (for saved workflows). */
+export function fullTarget(line: string | undefined): string | undefined {
+  if (!line) return undefined;
+  const match = /\[\d+\]\s+(\S+)(?:\s+("(?:[^"\\]|\\.)*"))?/.exec(line);
+  if (!match) return undefined;
+  return match[2] ? `${match[1]} ${match[2]}` : match[1];
+}
+
 function truncate(quoted: string, max: number): string {
   return quoted.length <= max ? quoted : `${quoted.slice(0, max - 2)}…"`;
 }
@@ -80,6 +88,8 @@ export function describeStep(
       return `Switch to tab ${Number(input.tab ?? 0)}`;
     case 'close_tab':
       return `Close tab ${Number(input.tab ?? 0)}`;
+    case 'use_site_tool':
+      return `Use the site tool "${String(input.name ?? '')}"`;
     case 'done':
       return 'Finish';
     default:

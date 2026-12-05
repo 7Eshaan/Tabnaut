@@ -100,6 +100,11 @@ export class PageReader {
     return this.#ids.get(tabId)?.resolve(id);
   }
 
+  /** The page-wide ID for an element a frame named itself (e.g. a field of a tool form). */
+  pageIdFor(tabId: number, ref: ElementRef): number {
+    return this.#idsFor(tabId).idFor(ref);
+  }
+
   /** Drops state for a closed tab. */
   forget(tabId: number): void {
     this.#ids.delete(tabId);

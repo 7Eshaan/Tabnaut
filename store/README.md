@@ -71,14 +71,17 @@ a scripted demo model, so they're repeatable.
 | Permission | Justification |
 |---|---|
 | `sidePanel` | Tabnaut's interface is a side panel next to the page the user is working on. |
-| `storage` | Saves the user's settings and model API key on the device, and the current conversation in session storage. |
+| `storage` | Saves the user's settings, model API key and saved workflows on the device, and the current conversation in session storage. |
 | `tabs` | Reads the current tab's address and title to offer "Allow on this site", to tell the model which page the request is about, and to list and switch between the tabs a task uses. |
 | `tabGroups` | Puts the tabs a task opens into one tab group named "Tabnaut", so the user can see and close them together. |
-| `scripting` | Injects Tabnaut's bundled page reader into a page the user has allowed, to read it and perform the step the user asked for. |
+| `scripting` | Injects Tabnaut's bundled page reader into a page the user has allowed, to read it and perform the step the user asked for, and calls the tools that page offers to agents through the WebMCP standard. |
 | Host permission `<all_urls>` (optional) | Requested at runtime for one site at a time, when the user allows it; never at install. All-sites access is requested only if the user takes a page screenshot in the inspector. |
 
 **Remote code:** No. All code is in the package. Model replies are treated as data (text, or a
-choice among Tabnaut's fixed tools); they're never run as code.
+choice among Tabnaut's fixed tools); they're never run as code. When a page offers tools to agents
+(WebMCP), Tabnaut calls them with a bundled function injected into that page; the tool is the
+site's own code running in its own page, as when a button is clicked. Nothing is loaded into the
+extension.
 
 **Data usage** (what to tick):
 

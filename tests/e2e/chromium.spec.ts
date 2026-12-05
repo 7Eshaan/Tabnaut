@@ -616,6 +616,100 @@ test.describe('agent controls', () => {
   });
 });
 
+test.describe('saved workflows', () => {
+  const signup = AGENT_TASKS.find((task) => task.name === 'react-signup') as AgentTask;
+
+  /** Runs the sign-up task, saves it as a workflow, and starts a new chat on a fresh page. */
+  async function saveSignup(page: Page, panel: Page) {
+    await sendTask(panel, signup.prompt);
+    const { reply } = await finishTask(panel, { confirm: 'allow' });
+    await reply.getByRole('button', { name: 'Save as workflow' }).click();
+    const form = reply.getByTestId('save-workflow');
+    await expect(form.locator('li')).toHaveText([
+      'Type "Ada" into textbox "Full name"',
+      'Type "ada@example.com" into textbox "Email"',
+      'Choose "Japan" in combobox "Country"',
+      'Click radio "Pro"',
+      'Click checkbox "Subscribe to the newsletter"',
+      'Click button "Create account"',
+    ]);
+    await form.getByLabel('Workflow name').fill('Sign up Ada');
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(reply.getByTestId('saved-as')).toHaveText('Saved as workflow “Sign up Ada”');
+    await page.reload();
+    await panel.getByRole('button', { name: 'New chat' }).click();
+    await panel.getByRole('button', { name: 'Saved workflows' }).click();
+  }
+
+  test('a task that went well is saved, and runs again without the model', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    await setMockModel(serviceWorker, llm);
+    const { page, panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url('react-form.html'),
+    );
+    await saveSignup(page, panel);
+    const item = panel.getByTestId('workflow');
+    await expect(item).toContainText('Sign up Ada');
+    await expect(item).toContainText('6 steps · 127.0.0.1');
+    await expect(item).toContainText('no model needed');
+
+    const before = llm.requests.length;
+    await item.getByRole('button', { name: 'Run Sign up Ada' }).click();
+    const { reply, confirms } = await finishTask(panel, { confirm: 'allow' });
+    // The same confirmation as when the model did it.
+    expect(confirms.join('\n')).toMatch(
+      /This submits a form\.[\s\S]*Click button "Create account"/,
+    );
+    await expect(reply.locator('.text')).toHaveText(
+      'Ran the saved workflow “Sign up Ada”: 6 steps, without calling the model.',
+    );
+    await expect(reply.locator('.author')).toHaveText('Saved workflow');
+    await expect(panel.getByTestId('workflow-tag')).toHaveText('Saved workflow: Sign up Ada');
+    await expect(page.locator('body')).toContainText(
+      'Email: ada@example.com · Country: Japan · Plan: pro · Newsletter: yes',
+    );
+    expect(llm.requests.length).toBe(before);
+  });
+
+  test('when the page has changed, the model carries on from the failed step', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    await setMockModel(serviceWorker, llm);
+    const { page, panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url('react-form.html'),
+    );
+    await saveSignup(page, panel);
+    // The site renames a field, so the saved step can't find it.
+    await page.locator('label[for="email"]').evaluate((label) => {
+      label.textContent = 'Email address';
+    });
+    const before = llm.requests.length;
+    await panel.getByRole('button', { name: 'Run Sign up Ada' }).click();
+    const { reply } = await finishTask(panel, { confirm: 'allow' });
+    await expect(reply.locator('.author')).toHaveText('Local or compatible · mock-model');
+    const sent = JSON.stringify(llm.requests.slice(before).map((request) => request.body));
+    expect(sent).toContain(
+      `Tabnaut replayed 1 of its 6 saved steps; step 2 didn't work: textbox \\"Email\\" isn't on the page any more`,
+    );
+    expect(sent).toContain('1. ✓ Type \\"Ada\\" into textbox \\"Full name\\"');
+  });
+});
+
 test.describe('accessibility', () => {
   /** WCAG 2.2 A and AA rules that axe can check automatically. */
   async function axeViolations(page: Page): Promise<string[]> {
@@ -648,6 +742,33 @@ test.describe('accessibility', () => {
     await options.goto(`chrome-extension://${extensionId}/options.html`);
     await expect(options.getByRole('heading', { name: 'Tabnaut settings' })).toBeVisible();
     expect(await axeViolations(options)).toEqual([]);
+  });
+
+  test('saving and listing workflows pass axe checks', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    await setMockModel(serviceWorker, llm);
+    const { panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url('react-form.html'),
+    );
+    await sendTask(panel, signup.prompt);
+    const { reply } = await finishTask(panel, { confirm: 'allow' });
+    await reply.getByRole('button', { name: 'Save as workflow' }).click();
+    // The name field takes the focus, so Enter saves.
+    await expect(panel.getByLabel('Workflow name')).toBeFocused();
+    expect(await axeViolations(panel)).toEqual([]);
+    await panel.keyboard.press('Enter');
+    await expect(reply.getByTestId('saved-as')).toBeVisible();
+    await panel.getByRole('button', { name: 'Saved workflows' }).click();
+    await expect(panel.getByTestId('workflow')).toBeVisible();
+    expect(await axeViolations(panel)).toEqual([]);
   });
 
   test('a task can be given and confirmed from the keyboard', async ({

@@ -1,6 +1,7 @@
 # Tabnaut privacy policy
 
-**Effective:** 5 December 2026. Applies to Tabnaut 0.1.0 and later, in Chrome and Firefox.
+**Effective:** 5 December 2026. Applies to Tabnaut 0.1.0 and later, in Chrome and Firefox. The
+parts on saved workflows and site tools apply from the first release that has them (after 0.1.0).
 
 Tabnaut is a browser extension that carries out tasks on web pages using an AI model **you**
 choose. It has no server of its own and no accounts. Nobody behind Tabnaut can see what you do with
@@ -15,6 +16,8 @@ it.
 | A screenshot of the page | Only if you ask for one in the panel's page inspector | Stays in the panel; it isn't sent anywhere |
 | Your API key | When you enter it in Settings | Stored in the browser; sent only to the provider it belongs to, as that provider requires |
 | Settings (provider, model, address, prices, options) | When you change them | Stored in the browser; never sent anywhere |
+| Saved workflows: the request, the address it started on, and its steps, including the text it typed and the names of the elements it used | When you choose *Save as workflow* | Stored in the browser; never sent anywhere. When you run one, it works like any task: the model provider sees it only if the model is needed to finish |
+| Arguments for a site's own tools (WebMCP) | When the model uses a tool the page offers | To that page, which may send them to its site, as with a form. Arguments carrying information from another site need your OK first |
 
 The model provider is the company or server you pick in Settings: for example Anthropic, OpenAI,
 Google, or a server you run yourself (such as Ollama or LM Studio). What it does with your data is
@@ -40,22 +43,26 @@ redirects. All connections to hosted providers use HTTPS.
   (`storage.local`). They aren't synced to other devices. The key is stored as you entered it, not
   encrypted: anyone with access to your browser profile can read it, as with saved site data. Use a
   key you can revoke, and set a spending limit with your provider.
+- **Saved workflows** are kept in local extension storage too, on this device only. They include
+  the text a task typed (for example a name or email address), so they'll type it again when run.
+  Delete one from the *Saved workflows* list in the panel.
 - **The current conversation and a running task's progress** are kept in session storage
   (`storage.session`), which lives in memory and is cleared when the browser closes.
 - **Site access** is a browser permission you grant one site at a time. You can remove it in the
   browser's extension settings.
 
-To delete everything Tabnaut stores, start a new chat (clears the conversation), remove your key in
-Settings, or uninstall the extension, which removes all of its storage.
+To delete everything Tabnaut stores, start a new chat (clears the conversation), delete your saved
+workflows, remove your key in Settings, or uninstall the extension, which removes all of its
+storage.
 
 ## Permissions
 
 | Permission | Why |
 |---|---|
-| `storage` | Keep your settings, and the conversation while the browser is open. |
+| `storage` | Keep your settings and saved workflows, and the conversation while the browser is open. |
 | `tabs` | Know which tab you're on (to offer "Allow on this site") and list the tabs a task uses. |
 | `tabGroups` | Put the tabs a task opens into one group named *Tabnaut*, where the browser supports tab groups. |
-| `scripting` | Run the page reader on a site you've allowed, when a task needs it. |
+| `scripting` | Run the page reader on a site you've allowed, when a task needs it, and use the tools that site offers to agents. |
 | Site access (optional, per site) | Read and act on the pages you allow. Nothing is granted at install. A screenshot in the page inspector needs access to all sites, which it asks for first. |
 | Side panel / sidebar | Show Tabnaut next to the page. |
 

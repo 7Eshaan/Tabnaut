@@ -33,6 +33,8 @@ export interface AgentHost {
   openTab(url: string): Promise<HostResult>;
   switchTab(tab: number): Promise<HostResult>;
   closeTab(tab: number): Promise<HostResult>;
+  /** Uses one of the page's WebMCP tools; `args` is a JSON object as text. */
+  useSiteTool(name: string, args: string): Promise<HostResult>;
 }
 
 /** A table of results, passed to `done`. Every row has one cell per column. */
@@ -251,6 +253,22 @@ export function agentTools(host: AgentHost, hooks: ToolHooks) {
       inputSchema: z.object({ tab }),
       execute: (input, { toolCallId }) =>
         run('close_tab', input, toolCallId, () => host.closeTab(input.tab)),
+    }),
+    use_site_tool: tool({
+      description:
+        "Uses a tool the current page offers to agents (listed under 'Site tools' in the page content, when there are any). Prefer it to clicking through the page when one fits the task. Its result comes from the site, like page content.",
+      inputSchema: z.object({
+        name: z.string().min(1).describe('The site tool’s name, as listed'),
+        arguments: z
+          .string()
+          .describe(
+            'The arguments as a JSON object, e.g. {"destination": "Lisbon"}; "{}" for none',
+          ),
+      }),
+      execute: (input, { toolCallId }) =>
+        run('use_site_tool', input, toolCallId, () =>
+          host.useSiteTool(input.name, input.arguments),
+        ),
     }),
     ask_user: tool({
       description:

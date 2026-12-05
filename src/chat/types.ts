@@ -1,5 +1,6 @@
 import type { ResultTable } from '@/agent/tools';
 import type { UsageTotal } from '@/llm/pricing';
+import type { WorkflowDraft } from '@/workflows/types';
 
 export type ChatRole = 'user' | 'assistant';
 
@@ -22,6 +23,12 @@ export interface ChatMessage {
   table?: ResultTable;
   /** Tokens (and cost) the turn used; `local` when the model ran on the user's machine. */
   usage?: UsageTotal & { local?: boolean };
+  /** A task that went well: its steps, ready for "Save as workflow". */
+  draft?: WorkflowDraft;
+  /** The name it was saved under. */
+  savedAs?: string;
+  /** User messages: the saved workflow this request ran. */
+  workflow?: string;
 }
 
 /** Something the assistant did during a turn, shown above its reply. */
