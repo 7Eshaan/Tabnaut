@@ -22,7 +22,7 @@ describe('settings schema', () => {
   it('fills in defaults for an empty or partial object', () => {
     expect(settingsSchema.parse({}).activeProvider).toBeNull();
     const partial = settingsSchema.parse({ providers: { openai: { apiKey: 'k' } } });
-    expect(partial.providers.openai).toEqual({ apiKey: 'k', model: '', baseURL: '' });
+    expect(partial.providers.openai).toEqual({ apiKey: 'k', model: '', baseURL: '', price: null });
     expect(partial.providers.anthropic.apiKey).toBe('');
   });
 

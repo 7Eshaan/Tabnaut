@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import {
   type BrowserContext,
   test as base,
@@ -253,6 +254,7 @@ test.describe('page reading', () => {
       apiKey: '',
       model: 'mock-model',
       baseURL: llm.baseURL,
+      price: null,
     };
     await serviceWorker.evaluate(
       (value) => browser.storage.local.set({ settings: value }),
@@ -290,6 +292,7 @@ async function setMockModel(
   llm: MockLlmServer,
   trustedInput = false,
   approval: 'risky' | 'every' = 'risky',
+  price: AgentTask['price'] | null = null,
 ) {
   const settings = defaultSettings();
   settings.activeProvider = 'openai-compatible';
@@ -297,6 +300,7 @@ async function setMockModel(
     apiKey: '',
     model: 'mock-model',
     baseURL: llm.baseURL,
+    price,
   };
   settings.agent.trustedInput = trustedInput;
   settings.agent.approval = approval;
@@ -378,7 +382,8 @@ async function runTask(
 ) {
   llm.vars.localhost = `http://localhost:${new URL(site.origin).port}`;
   llm.vars.cross = site.crossOrigin;
-  await setMockModel(serviceWorker, llm, task.trustedInput);
+  llm.vars.third = site.thirdOrigin;
+  await setMockModel(serviceWorker, llm, task.trustedInput, 'risky', task.price ?? null);
   const { page, panel } = await openPanelFor(
     context,
     serviceWorker,
@@ -411,6 +416,47 @@ async function runTask(
     if (check.sent) expect(sent).toMatch(check.sent);
     if (check.notSent) expect(sent).not.toMatch(check.notSent);
     if (check.confirmed) expect(confirms.join('\n---\n')).toMatch(check.confirmed);
+    if (check.table) {
+      const rows = finished.reply.getByTestId('result-table').locator('tr');
+      const cells = await rows.evaluateAll((list) =>
+        list.map((row) => [...row.querySelectorAll('th, td')].map((cell) => cell.textContent)),
+      );
+      expect(cells).toEqual(check.table);
+      // Saving as CSV gives the same table, quoted for spreadsheets.
+      const [download] = await Promise.all([
+        panel.waitForEvent('download'),
+        finished.reply.getByRole('button', { name: 'CSV' }).click(),
+      ]);
+      expect(download.suggestedFilename()).toMatch(/^tabnaut-compare-.*\.csv$/);
+      const csv = await readFile(await download.path(), 'utf8');
+      expect(csv).toBe(`${check.table.map((row) => row.join(',')).join('\r\n')}\r\n`);
+    }
+    if (check.usage) await expect(finished.reply.getByTestId('usage')).toHaveText(check.usage);
+    if (check.openedTabs) {
+      const opened = await serviceWorker.evaluate(async (fragments) => {
+        const tabs = await browser.tabs.query({});
+        return Promise.all(
+          fragments.map(async (fragment) => {
+            const tab = tabs.find((entry) => entry.url?.includes(fragment));
+            const group =
+              tab && tab.groupId !== -1 ? await browser.tabGroups.get(tab.groupId) : undefined;
+            if (tab?.id !== undefined) await browser.tabs.remove(tab.id);
+            return { fragment, open: Boolean(tab), group: group?.title ?? null };
+          }),
+        );
+      }, check.openedTabs);
+      expect(opened).toEqual(
+        check.openedTabs.map((fragment) => ({ fragment, open: true, group: 'Tabnaut' })),
+      );
+    }
+    if (check.notOpened) {
+      const urls = await serviceWorker.evaluate(async () =>
+        (await browser.tabs.query({})).map((tab) => tab.url ?? ''),
+      );
+      for (const fragment of check.notOpened) {
+        expect(urls.filter((url) => url.includes(fragment))).toEqual([]);
+      }
+    }
     // The working frame is gone when the task ends.
     await expect(page.locator('tabnaut-agent')).toHaveCount(0);
   } catch (caught) {

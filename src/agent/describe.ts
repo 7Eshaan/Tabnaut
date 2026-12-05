@@ -68,6 +68,18 @@ export function describeStep(
         : `Wait ${Number(input.seconds ?? 1)}s`;
     case 'ask_user':
       return 'Ask you';
+    case 'note': {
+      const text = String(input.text ?? '').replace(/\s+/g, ' ');
+      return `Note: ${text.length > 120 ? `${text.slice(0, 119)}…` : text}`;
+    }
+    case 'list_tabs':
+      return 'List the task’s tabs';
+    case 'open_tab':
+      return `Open ${hostOf(String(input.url ?? ''))} in a new tab`;
+    case 'switch_tab':
+      return `Switch to tab ${Number(input.tab ?? 0)}`;
+    case 'close_tab':
+      return `Close tab ${Number(input.tab ?? 0)}`;
     case 'done':
       return 'Finish';
     default:

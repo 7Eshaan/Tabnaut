@@ -272,13 +272,18 @@ test('a labeled screenshot asks for all-sites access, then captures', async ({ d
 });
 
 /** Points the extension at the mock model. Run from an extension page. */
-async function setMockModel(driver: WebDriver, llm: MockLlmServer) {
+async function setMockModel(
+  driver: WebDriver,
+  llm: MockLlmServer,
+  price: AgentTask['price'] | null = null,
+) {
   const settings = defaultSettings();
   settings.activeProvider = 'openai-compatible';
   settings.providers['openai-compatible'] = {
     apiKey: '',
     model: 'mock-model',
     baseURL: llm.baseURL,
+    price,
   };
   await driver.get(extensionUrl('options.html'));
   await driver.executeAsyncScript(
@@ -377,7 +382,8 @@ async function runTask(
 ) {
   llm.vars.localhost = `http://localhost:${new URL(site.origin).port}`;
   llm.vars.cross = site.crossOrigin;
-  await setMockModel(driver, llm);
+  llm.vars.third = site.thirdOrigin;
+  await setMockModel(driver, llm, task.price ?? null);
   // The page gets its own window, so it stays the visible tab there.
   const pageHandle = await openPanelFor(driver, site.url(task.start), true);
   const before = llm.requests.length;
@@ -411,6 +417,53 @@ async function runTask(
     if (check.sent) expect(sent).toMatch(check.sent);
     if (check.notSent) expect(sent).not.toMatch(check.notSent);
     if (check.confirmed) expect(confirms.join('\n---\n')).toMatch(check.confirmed);
+    const lastReply = async () =>
+      (await driver.findElements(By.css('[data-testid="message"]'))).at(-1);
+    if (check.table) {
+      const reply = await lastReply();
+      const rows = reply ? await reply.findElements(By.css('[data-testid="result-table"] tr')) : [];
+      const cells = await Promise.all(
+        rows.map(async (row) =>
+          Promise.all((await row.findElements(By.css('th, td'))).map((cell) => cell.getText())),
+        ),
+      );
+      expect(cells).toEqual(check.table);
+    }
+    if (check.usage) {
+      const usage = await (await lastReply())?.findElement(By.css('[data-testid="usage"]'));
+      expect(await usage?.getText()).toMatch(check.usage);
+    }
+    if (check.notOpened) {
+      const urls = (await driver.executeAsyncScript(
+        'const [done] = arguments; browser.tabs.query({}).then((tabs) => done(tabs.map((tab) => tab.url || "")));',
+      )) as string[];
+      for (const fragment of check.notOpened) {
+        expect(urls.filter((url) => url.includes(fragment))).toEqual([]);
+      }
+    }
+    if (check.openedTabs) {
+      const opened = await driver.executeAsyncScript(
+        `const [fragments, done] = arguments;
+        (async () => {
+          const tabs = await browser.tabs.query({});
+          const found = [];
+          for (const fragment of fragments) {
+            const tab = tabs.find((entry) => entry.url && entry.url.includes(fragment));
+            let group = null;
+            if (tab && tab.groupId !== undefined && tab.groupId !== -1 && browser.tabGroups) {
+              group = (await browser.tabGroups.get(tab.groupId)).title;
+            }
+            if (tab) await browser.tabs.remove(tab.id);
+            found.push({ fragment, open: Boolean(tab), group });
+          }
+          return found;
+        })().then(done, (error) => done(String(error)));`,
+        check.openedTabs,
+      );
+      expect(opened).toEqual(
+        check.openedTabs.map((fragment) => ({ fragment, open: true, group: 'Tabnaut' })),
+      );
+    }
     // The working frame is gone when the task ends.
     await driver
       .wait(async () => (await overlayCount(driver, pageHandle)) === 0, 3000)

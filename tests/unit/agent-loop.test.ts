@@ -27,6 +27,10 @@ function fakeHost(overrides: Partial<AgentHost> = {}) {
     back: async () => ({ text: 'Went back.' }),
     waitFor: async () => ({ text: 'Waited.' }),
     askUser: async () => 'blue',
+    listTabs: async () => ({ text: '- Tab 1 (current): "A" https://a.example/' }),
+    openTab: async (url) => ({ text: `Opened ${url} in tab 2.`, url, changed: true }),
+    switchTab: async (tab) => ({ text: `Switched to tab ${tab}.`, changed: true }),
+    closeTab: async (tab) => ({ text: `Closed tab ${tab}.` }),
     ...overrides,
   };
   return { host, actions };
@@ -201,5 +205,71 @@ describe('runAgent', () => {
       { type: 'type', id: 3, text: 'cats', clear: true },
       { type: 'press_key', id: 3, key: 'Enter' },
     ]);
+  });
+
+  it('works across tabs, keeps notes when old pages are removed, and returns a table', async () => {
+    const opened: string[] = [];
+    const switched: number[] = [];
+    const { host } = fakeHost({
+      openTab: async (url) => {
+        opened.push(url);
+        return { text: wrapPageContent(url, 'Shop B\nPrice $189'), url, changed: true };
+      },
+      switchTab: async (tab) => {
+        switched.push(tab);
+        return { text: wrapPageContent('https://a.example/', 'Shop A'), changed: true };
+      },
+    });
+    const usage: number[] = [];
+    const { model, promise } = run(
+      [
+        { calls: [{ name: 'read_page', input: { mode: 'elements' } }] },
+        { calls: [{ name: 'note', input: { text: 'Shop A: $199' } }] },
+        { calls: [{ name: 'open_tab', input: { url: 'https://b.example/' } }] },
+        { calls: [{ name: 'note', input: { text: 'Shop B: $189' } }] },
+        { calls: [{ name: 'switch_tab', input: { tab: 1 } }] },
+        {
+          calls: [
+            {
+              name: 'done',
+              input: {
+                summary: 'Shop B is cheaper.',
+                success: true,
+                table: {
+                  columns: ['Shop', 'Price'],
+                  rows: [['A', '$199', 'extra cell'], ['B']],
+                },
+              },
+            },
+          ],
+        },
+      ],
+      host,
+      new RunControl(),
+      {
+        events: {
+          onText: () => {},
+          onUsage: (step: { inputTokens?: number }) => usage.push(step.inputTokens ?? 0),
+        },
+      },
+    );
+    const outcome = await promise;
+    expect(outcome.table).toEqual({
+      columns: ['Shop', 'Price'],
+      rows: [
+        ['A', '$199'],
+        ['B', ''],
+      ],
+    });
+    expect(opened).toEqual(['https://b.example/']);
+    expect(switched).toEqual([1]);
+    // Every model call is counted.
+    expect(usage).toHaveLength(6);
+    // Page content from earlier tabs is gone, but both notes are still there.
+    const last = prompts(model)[5] ?? '';
+    expect(last).not.toContain('Price $189');
+    expect(last).toContain('Shop A: $199');
+    expect(last).toContain('Shop B: $189');
+    expect(last).toContain('Noted (2 notes so far)');
   });
 });

@@ -5,6 +5,7 @@ import { type CheckResult, checkText, checkTools } from '@/llm/connection-test';
 import { createModel } from '@/llm/create-model';
 import { describeError } from '@/llm/errors';
 import { listModels } from '@/llm/list-models';
+import { builtInPrice, PRICES_AS_OF } from '@/llm/pricing';
 import { debuggerApi } from '@/page/trusted-input';
 import {
   defaultSettings,
@@ -34,21 +35,42 @@ let models = $state<string[]>([]);
 let modelsMessage = $state('');
 let loadingModels = $state(false);
 let check = $state<CheckState>({ state: 'idle' });
+// The price fields, as typed (empty means "no price of my own").
+let priceIn = $state<number | null>(null);
+let priceOut = $state<number | null>(null);
 // Only builds that include the debugger permission can offer trusted input.
 const canUseTrustedInput = debuggerApi() !== null;
 
 const info = $derived(PROVIDERS[selected]);
 const config = $derived(draft.providers[selected]);
 const modelOptions = $derived([...new Set([...info.suggestedModels, ...models])]);
+const knownPrice = $derived(builtInPrice(config.model));
+
+function showPrice(id: ProviderId) {
+  const price = draft.providers[id].price;
+  priceIn = price?.input ?? null;
+  priceOut = price?.output ?? null;
+}
+
+/** Both fields filled with sensible numbers, or neither. */
+function typedPrice(): { input: number; output: number } | null {
+  const valid = (value: number | null) =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0;
+  return valid(priceIn) && valid(priceOut)
+    ? { input: priceIn as number, output: priceOut as number }
+    : null;
+}
 
 onMount(async () => {
   draft = await loadSettings();
   selected = draft.activeProvider ?? 'anthropic';
+  showPrice(selected);
   loaded = true;
 });
 
 function choose(id: ProviderId) {
   selected = id;
+  showPrice(id);
   showKey = false;
   models = [];
   modelsMessage = '';
@@ -60,6 +82,7 @@ async function save(event: SubmitEvent) {
   event.preventDefault();
   const settings = $state.snapshot(draft);
   settings.activeProvider = selected;
+  settings.providers[selected].price = typedPrice();
   const result = resolveProvider(settings);
   await saveSettings(settings);
   draft = settings;
@@ -228,6 +251,50 @@ async function testConnection() {
             <p class="hint" role="status">{modelsMessage}</p>
           {/if}
         </div>
+
+        <fieldset class="field price">
+          <legend>Price <span class="muted">(optional, for the cost meter)</span></legend>
+          <div class="price-row">
+            <label>
+              Input $
+              <input
+                id="price-input"
+                type="number"
+                min="0"
+                step="any"
+                inputmode="decimal"
+                placeholder={knownPrice ? String(knownPrice.input) : ''}
+                bind:value={priceIn}
+              >
+            </label>
+            <label>
+              Output $
+              <input
+                id="price-output"
+                type="number"
+                min="0"
+                step="any"
+                inputmode="decimal"
+                placeholder={knownPrice ? String(knownPrice.output) : ''}
+                bind:value={priceOut}
+              >
+            </label>
+            <span class="muted">per million tokens</span>
+          </div>
+          <p class="hint">
+            {#if knownPrice}
+              Leave empty to use Tabnaut's price for {config.model.trim()}: ${knownPrice.input} in,
+              ${knownPrice.output}
+              out (as of {PRICES_AS_OF}).
+            {:else if selected === 'openai-compatible'}
+              Local servers are free. For a paid service, enter its price to see the cost of each
+              task.
+            {:else}
+              Enter the model's price to see the cost of each task; otherwise Tabnaut shows tokens
+              only.
+            {/if}
+          </p>
+        </fieldset>
       </section>
 
       {#if selected === 'openai-compatible'}
@@ -455,6 +522,35 @@ legend {
 .with-button {
   display: flex;
   gap: 8px;
+}
+
+fieldset.price {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+fieldset.price legend {
+  margin-bottom: 6px;
+}
+
+.price-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.field .price-row label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-weight: 400;
+}
+
+.price-row input {
+  width: 7em;
 }
 
 .with-button button {

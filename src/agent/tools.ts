@@ -29,6 +29,33 @@ export interface AgentHost {
   back(): Promise<HostResult>;
   waitFor(condition: { text?: string; gone?: boolean; seconds?: number }): Promise<HostResult>;
   askUser(question: string): Promise<string>;
+  listTabs(): Promise<HostResult>;
+  openTab(url: string): Promise<HostResult>;
+  switchTab(tab: number): Promise<HostResult>;
+  closeTab(tab: number): Promise<HostResult>;
+}
+
+/** A table of results, passed to `done`. Every row has one cell per column. */
+export interface ResultTable {
+  columns: string[];
+  rows: string[][];
+}
+
+/** The most rows and columns a result table may have. */
+export const TABLE_LIMITS = { columns: 12, rows: 200, cell: 500 } as const;
+
+/** Trims a table to its limits and gives every row exactly one cell per column. */
+export function normaliseTable(table: ResultTable): ResultTable | undefined {
+  const clip = (cell: unknown) =>
+    String(cell ?? '')
+      .trim()
+      .slice(0, TABLE_LIMITS.cell);
+  const columns = table.columns.slice(0, TABLE_LIMITS.columns).map(clip);
+  if (columns.length === 0) return undefined;
+  const rows = table.rows
+    .slice(0, TABLE_LIMITS.rows)
+    .map((row) => columns.map((_, index) => clip(row[index])));
+  return { columns, rows };
 }
 
 /** Hooks the loop uses to pause, watch for loops and finish. */
@@ -37,14 +64,16 @@ export interface ToolHooks {
   beforeStep(): Promise<void>;
   /** Adds a warning to the result, or stops the task, if the agent is going in circles. */
   afterStep(tool: string, input: unknown, result: HostResult, callId: string): string;
-  finish(summary: string, success: boolean): void;
+  finish(summary: string, success: boolean, table?: ResultTable): void;
   /** Turns a host failure into text for the model; rethrows when the task was stopped. */
   failure(error: unknown, callId: string): string;
 }
 
 const id = z.number().int().positive().describe('Element ID from the latest page content');
+const tab = z.number().int().positive().describe('The tab number, from list_tabs or open_tab');
 
 export function agentTools(host: AgentHost, hooks: ToolHooks) {
+  let notes = 0;
   const run = async (
     name: string,
     input: unknown,
@@ -173,6 +202,56 @@ export function agentTools(host: AgentHost, hooks: ToolHooks) {
       execute: (input, { toolCallId }) =>
         run('wait_for', input, toolCallId, () => host.waitFor(input)),
     }),
+    note: tool({
+      description:
+        "Saves a finding for later in the task, such as a price, a name or an answer, with where it came from. Page content is removed from the conversation as you move on, but notes are kept, so note what you'll need for the final answer.",
+      inputSchema: z.object({
+        text: z
+          .string()
+          .min(1)
+          .max(2000)
+          .describe('The finding, and the site or page it came from'),
+      }),
+      execute: async (input, { toolCallId }) => {
+        await hooks.beforeStep();
+        notes++;
+        return hooks.afterStep(
+          'note',
+          input,
+          { text: `Noted (${notes} ${notes === 1 ? 'note' : 'notes'} so far).`, changed: true },
+          toolCallId,
+        );
+      },
+    }),
+    list_tabs: tool({
+      description:
+        'Lists the tabs this task can use: the tab it started in and the tabs it opened, with their numbers, titles and addresses.',
+      inputSchema: z.object({}),
+      execute: (input, { toolCallId }) =>
+        run('list_tabs', input, toolCallId, () => host.listTabs()),
+    }),
+    open_tab: tool({
+      description:
+        'Opens a web address (http or https) in a new tab and makes it the current tab. Use it to look at several sites side by side; the earlier tabs stay open.',
+      inputSchema: z.object({
+        url: z.string().describe('The full address, e.g. https://example.com'),
+      }),
+      execute: (input, { toolCallId }) =>
+        run('open_tab', input, toolCallId, () => host.openTab(input.url)),
+    }),
+    switch_tab: tool({
+      description:
+        "Makes another of this task's tabs the current one and returns its page. Element IDs always refer to the current tab.",
+      inputSchema: z.object({ tab }),
+      execute: (input, { toolCallId }) =>
+        run('switch_tab', input, toolCallId, () => host.switchTab(input.tab)),
+    }),
+    close_tab: tool({
+      description: 'Closes a tab this task opened, when it is no longer needed.',
+      inputSchema: z.object({ tab }),
+      execute: (input, { toolCallId }) =>
+        run('close_tab', input, toolCallId, () => host.closeTab(input.tab)),
+    }),
     ask_user: tool({
       description:
         'Asks the user a question and waits for the answer. Use it for missing information, unclear requests, and to confirm anything hard to undo.',
@@ -189,13 +268,27 @@ export function agentTools(host: AgentHost, hooks: ToolHooks) {
     }),
     done: tool({
       description:
-        'Ends the task. Give a short summary for the user of what was done (or found), and whether the task succeeded.',
+        'Ends the task. Give a short summary for the user of what was done (or found), and whether the task succeeded. When the result is a list or a comparison, also give it as a table: the user can copy it into a spreadsheet or save it.',
       inputSchema: z.object({
         summary: z.string().min(1),
         success: z.boolean(),
+        table: z
+          .object({
+            columns: z
+              .array(z.string())
+              .min(1)
+              .max(TABLE_LIMITS.columns)
+              .describe('Column headings'),
+            rows: z
+              .array(z.array(z.string()))
+              .max(TABLE_LIMITS.rows)
+              .describe('One array of cells per row, in column order'),
+          })
+          .optional()
+          .describe('Structured results, when there are several items to show'),
       }),
       execute: async (input) => {
-        hooks.finish(input.summary, input.success);
+        hooks.finish(input.summary, input.success, input.table && normaliseTable(input.table));
         return 'Task finished.';
       },
     }),

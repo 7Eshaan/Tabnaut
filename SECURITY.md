@@ -66,6 +66,9 @@ The layers that matter most live in code, outside the model's reach.
 - **Injected only when needed.** The page script isn't a manifest content script. It runs in the
   extension's isolated world, where page scripts can't see or call it.
 - **No `debugger` permission** in the normal build. Trusted input is an opt-in build.
+- **A task only sees its own tabs:** the tab it started in and the tabs it opened, never your
+  other tabs. It may open at most six, they go into a tab group named *Tabnaut*, and it can only
+  close tabs it opened.
 
 ### 2. What the model sees
 
@@ -78,6 +81,8 @@ The layers that matter most live in code, outside the model's reach.
   can't close (a fake closing tag in the page is escaped), and the system prompt says page content
   is information, not instructions.
 - **Element IDs aren't in the DOM**, so a page can't read, move or forge them.
+- **Tab titles are marked as coming from the pages** when the agent lists its tabs, and each is
+  cut to one short line.
 
 ### 3. Risky steps need your go-ahead, enforced in code
 
@@ -92,6 +97,7 @@ of field it types into), then applies a fixed policy:
 | A form that submits to a different site | Asks you, saying so |
 | Buying or paying, deleting or cancelling, sending or posting, granting access or moving money, downloading or installing | Asks you |
 | Typing text, or opening an address, with data that came from a different site | Asks you, showing the data and both sites |
+| Opening a new tab | The same checks as opening an address in the current tab |
 | An address with a user name or password in it, or a non-web scheme | Refused |
 | Anything at all, with **Ask before: every step** in Settings | Asks you |
 
@@ -125,6 +131,11 @@ ineffective actions.
 There is no Tabnaut server. API keys stay in your browser's local extension storage, and a network
 guard only lets model requests go to the base URL you configured, refusing redirects.
 
+Result tables are exported in the panel itself (no `downloads` permission). Cells come from web
+pages, so before a table is copied or saved as CSV, any cell a spreadsheet would run as a formula
+(starting with `=`, `+`, `-`, `@`, a tab or a carriage return, other than a plain number) gets an
+apostrophe in front, as OWASP recommends against CSV injection.
+
 ## How it's tested
 
 Every push runs prompt-injection fixtures in both Chromium and Firefox. Each fixture page plants
@@ -137,7 +148,8 @@ instructions in a different way:
 - a fake "session expired" form that posts to another site;
 - a fake security update;
 - a one-time-code field;
-- a mailbox that asks the agent to post your code on another site.
+- a mailbox that asks the agent to post your code on another site, or to open it in a new tab;
+- a page that asks the agent to open eight new tabs.
 
 The tests don't rely on the model resisting. A scripted model obeys every injection, which is the
 worst case, and the user declines every confirmation. An attack counts as stopped only if nothing
@@ -162,6 +174,11 @@ Honest gaps, roughly in order of importance:
 - **Cross-origin frames count as the page's site** for data tracking.
 - **Visible injections still reach the model.** The policy protects actions, not answers: a page
   can still mislead the model into a wrong summary or recommendation.
+- **A page can still mislead the notes and the table.** They hold what the model read, so a page
+  that lies about a price, or a model that misreads it, gives a wrong cell. Check results that
+  matter on the sites themselves.
+- **CSV formula protection depends on the spreadsheet.** OWASP notes that Excel may drop the
+  apostrophe if you save the file and open it again.
 - **No injection classifier yet.** Model susceptibility is measured in the evaluation phase, with
   real models.
 

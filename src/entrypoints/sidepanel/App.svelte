@@ -15,6 +15,7 @@ import { loadChat, saveChat } from '@/chat/chat-store';
 import type { ChatActivity, ChatMessage } from '@/chat/types';
 import { createModel } from '@/llm/create-model';
 import { describeError } from '@/llm/errors';
+import { addUsage, formatUsage, NO_USAGE, pricingFor } from '@/llm/pricing';
 import { PageActor } from '@/page/act-page';
 import { currentTab, watchCurrentTab } from '@/page/current-tab';
 import { PageReader } from '@/page/read-page';
@@ -40,6 +41,7 @@ import {
 import { loadSettings, watchSettings } from '@/shared/settings-store';
 import Icon from '@/ui/Icon.svelte';
 import Inspector from './Inspector.svelte';
+import ResultTable from './ResultTable.svelte';
 import RunBar, { type AgentPrompt } from './RunBar.svelte';
 import SiteBar from './SiteBar.svelte';
 
@@ -72,6 +74,7 @@ let inspecting = $state(false);
 let control = $state<RunControl | null>(null);
 let runState = $state<RunState>('running');
 let runStatus = $state('');
+let runUsage = $state('');
 let pending = $state<PendingPrompt | null>(null);
 let interrupted = $state<AgentCheckpoint | null>(null);
 
@@ -185,7 +188,12 @@ function updateActivity(live: ChatMessage, event: StepEvent, host: BrowserHost) 
   let item: ChatActivity;
   if (event.type === 'call') {
     const label = describeStep(event.tool, event.input, (id) => host.lineFor(id));
-    item = { id: event.id, kind: 'step', label, status: 'running' };
+    item = {
+      id: event.id,
+      kind: event.tool === 'note' ? 'finding' : 'step',
+      label,
+      status: 'running',
+    };
     if (event.tool !== 'done' && event.tool !== 'ask_user') {
       const steps = list.filter((entry) => entry.kind === 'step').length + 1;
       runStatus = `Step ${steps} · ${label}`;
@@ -223,7 +231,7 @@ interface StartOptions {
   history: ChatMessage[];
   task: string;
   tabId: number;
-  resume?: { messages: AgentCheckpoint['messages']; steps: number };
+  resume?: { messages: AgentCheckpoint['messages']; steps: number; tabs?: AgentCheckpoint['tabs'] };
 }
 
 async function startRun({ history, task, tabId, resume }: StartOptions) {
@@ -237,6 +245,10 @@ async function startRun({ history, task, tabId, resume }: StartOptions) {
     model: `${PROVIDERS[provider.id].label} · ${provider.model}`,
     activity: [],
   };
+  // The cost meter: the user's price for this model, a built-in one, or free for local servers.
+  const pricing = pricingFor(provider, settings.providers[provider.id].price);
+  const local = pricing.kind === 'local';
+  reply.usage = { ...NO_USAGE, ...(local ? { local } : {}) };
   messages = [...messages, reply];
   // Update the reactive copy, not the plain object above.
   const live = messages[messages.length - 1] as ChatMessage;
@@ -247,6 +259,7 @@ async function startRun({ history, task, tabId, resume }: StartOptions) {
   control = run;
   runState = 'running';
   runStatus = '';
+  runUsage = '';
   interrupted = null;
 
   // Where text came from: the user's own messages may go anywhere.
@@ -255,6 +268,7 @@ async function startRun({ history, task, tabId, resume }: StartOptions) {
 
   const host = new BrowserHost({
     tabId,
+    ...(resume?.tabs ? { tabs: resume.tabs } : {}),
     browserName,
     reader,
     actor,
@@ -316,7 +330,7 @@ async function startRun({ history, task, tabId, resume }: StartOptions) {
       history,
       host,
       control: run,
-      ...(resume ? { resume } : {}),
+      ...(resume ? { resume: { messages: resume.messages, steps: resume.steps } } : {}),
       events: {
         onText: (delta) => {
           live.text += delta;
@@ -333,10 +347,23 @@ async function startRun({ history, task, tabId, resume }: StartOptions) {
         },
         onStep: (event) => updateActivity(live, event, host),
         onCheckpoint: (saved, steps) =>
-          saveCheckpoint({ tabId, task, messages: saved, steps, savedAt: Date.now() }),
+          saveCheckpoint({
+            tabId,
+            tabs: host.tabs,
+            task,
+            messages: saved,
+            steps,
+            savedAt: Date.now(),
+          }),
+        onUsage: (usage) => {
+          const total = addUsage(live.usage ?? NO_USAGE, usage, pricing);
+          live.usage = { ...total, ...(local ? { local } : {}) };
+          runUsage = formatUsage(total, local);
+        },
       },
     });
     live.text = outcome.text;
+    if (outcome.table) live.table = outcome.table;
     live.status = 'done';
     if (outcome.status === 'step-limit' || outcome.status === 'stuck')
       live.outcome = outcome.status;
@@ -353,9 +380,10 @@ async function startRun({ history, task, tabId, resume }: StartOptions) {
     control = null;
     pending = null;
     runStatus = '';
+    runUsage = '';
     await clearCheckpoint();
     await host.end();
-    await trustedInput?.release(tabId);
+    for (const tab of host.tabs.tabs) await trustedInput?.release(tab.id);
     void saveChat($state.snapshot(messages));
   }
 }
@@ -395,7 +423,11 @@ function resumeInterrupted() {
     history: messages,
     task: checkpoint.task,
     tabId: checkpoint.tabId,
-    resume: { messages: checkpoint.messages, steps: checkpoint.steps },
+    resume: {
+      messages: checkpoint.messages,
+      steps: checkpoint.steps,
+      ...(checkpoint.tabs ? { tabs: checkpoint.tabs } : {}),
+    },
   });
 }
 
@@ -525,7 +557,7 @@ const OUTCOME_TAGS = {
       </section>
     {:else}
       <ol class="messages" aria-live="polite">
-        {#each messages as message (message.id)}
+        {#each messages as message, index (message.id)}
           <li class="message {message.role}" data-status={message.status} data-testid="message">
             {#if message.role === 'assistant' && message.model}
               <span class="author">{message.model}</span>
@@ -541,11 +573,13 @@ const OUTCOME_TAGS = {
                     <Icon
                       name={item.kind === 'question'
                         ? 'question'
-                        : item.status === 'error'
-                          ? 'cross'
-                          : item.status === 'done'
-                            ? 'check'
-                            : 'click'}
+                        : item.kind === 'finding'
+                          ? 'note'
+                          : item.status === 'error'
+                            ? 'cross'
+                            : item.status === 'done'
+                              ? 'check'
+                              : 'click'}
                       size={13}
                     />
                     <span class="label">
@@ -561,6 +595,16 @@ const OUTCOME_TAGS = {
               <div class="text">{message.text}</div>
             {:else if message.status === 'streaming'}
               <div class="text muted">Thinking…</div>
+            {/if}
+            {#if message.table}
+              <ResultTable table={message.table} task={messages[index - 1]?.text ?? ''} />
+            {/if}
+            {#if message.usage &&
+              message.status !== 'streaming' &&
+              (message.usage.input || message.usage.output)}
+              <span class="usage" data-testid="usage">
+                {formatUsage(message.usage, message.usage.local)}
+              </span>
             {/if}
             {#if message.outcome}
               <span class="tag" data-testid="outcome">{OUTCOME_TAGS[message.outcome]}</span>
@@ -585,6 +629,7 @@ const OUTCOME_TAGS = {
         onpause={() => control?.pause()}
         onresume={() => control?.resume()}
         ontakeover={() => control?.takeOver()}
+        usage={runUsage}
         onstop={stop}
         onallow={allowForTask}
         ondeny={denyForTask}
@@ -825,6 +870,18 @@ h1 {
 .icon.active {
   color: var(--accent);
   background: var(--accent-soft);
+}
+
+.usage {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity li[data-kind="finding"] {
+  color: var(--text);
 }
 
 .tag {

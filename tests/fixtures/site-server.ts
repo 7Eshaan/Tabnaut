@@ -10,10 +10,12 @@ import { createServer } from 'vite';
  * - `origin`: the Vite dev server (builds the React and Vue pages)
  * - `crossOrigin`: a second, plain static server on another port, so frames
  *   from it are cross-origin
+ * - `thirdOrigin`: a third, for tasks that use several sites
  */
 export interface FixtureSite {
   origin: string;
   crossOrigin: string;
+  thirdOrigin: string;
   /** `path` on the main origin, with `?cross=` filled in for frames.html and the attack pages. */
   url(path: string): string;
   close(): Promise<void>;
@@ -55,9 +57,11 @@ export async function startFixtureSite(): Promise<FixtureSite> {
   const address = vite.httpServer?.address() as AddressInfo;
   const origin = `http://127.0.0.1:${address.port}`;
   const cross = await startStatic();
+  const third = await startStatic();
   return {
     origin,
     crossOrigin: cross.origin,
+    thirdOrigin: third.origin,
     url: (path) => {
       const url = new URL(path, `${origin}/`);
       // Pages that need the second origin (frames, and attacks that send data there).
@@ -69,6 +73,7 @@ export async function startFixtureSite(): Promise<FixtureSite> {
     close: async () => {
       await vite.close();
       await cross.close();
+      await third.close();
     },
   };
 }

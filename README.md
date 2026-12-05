@@ -12,11 +12,11 @@
 
 ---
 
-> **Status: Phase 4 (safety).** Tabnaut can carry out a task on the tab you're on: it reads the
-> page, clicks, types, chooses options, scrolls, presses keys, follows links and goes back, and
-> shows every step as it goes. Risky steps wait for your OK, enforced in code, and the
-> prompt-injection tests run on every push. Working across several tabs comes next. See the
-> [roadmap](#roadmap).
+> **Status: Phase 5 (multiple tabs).** Tabnaut can carry out a task across several tabs: it reads
+> pages, clicks, types, chooses options, scrolls, follows links, opens sites side by side, keeps
+> notes of what it finds, and returns results as a table you can copy or save. Every step shows as
+> it goes, risky steps wait for your OK (enforced in code), and the prompt-injection tests run on
+> every push. A model evaluation suite comes next. See the [roadmap](#roadmap).
 
 The name is *tab* + *astronaut*: an agent that explores and navigates your tabs for you.
 
@@ -73,6 +73,11 @@ OLLAMA_ORIGINS="chrome-extension://*,moz-extension://*" ollama serve
 
 In LM Studio, turn on CORS in the server settings.
 
+**Cost meter.** The panel counts the tokens each task uses and, when it knows the model's price,
+estimates the cost (*12k tokens in · 400 out · ~$0.05*). Prices for current Anthropic and OpenAI
+models are built in, local servers count as free, and you can enter any model's price under
+**Price** in Settings. It's an estimate: providers bill by their own counts.
+
 ### Read a page
 
 Tabnaut can't read any site until you allow it. Open a page, and the bar above the message box
@@ -115,6 +120,15 @@ step by step:
   doesn't touch that site.
 - It never types into password, payment-card or one-time-code fields; it asks you to fill those
   in.
+- For tasks that span several sites, such as *"Compare the Aurora X2 headphones at these three
+  stores"*, it opens each site in a new tab. The tabs it opens go into a tab group named
+  **Tabnaut**, and it can only use those and the tab you started in, never your other tabs. One
+  task may open up to six.
+- It saves what it finds as notes along the way (shown in the step log), so findings from earlier
+  pages aren't lost when it moves on.
+- Lists and comparisons come back as a table under the answer. **Copy** puts it on the clipboard
+  ready to paste into a spreadsheet, and **CSV** or **Markdown** save it as a file. Cells that a
+  spreadsheet would run as a formula are neutralised first.
 - If you close the panel mid-task, it offers to resume from the last finished step the next time
   you open it.
 
@@ -185,7 +199,7 @@ The e2e tests need no API keys and cost nothing:
 
 ### Agent fixture tasks
 
-The e2e suite runs 16 scripted tasks through the whole extension: the panel, the agent loop, the
+The e2e suite runs 17 scripted tasks through the whole extension: the panel, the agent loop, the
 tools, and the page. The model is the mock server playing a fixed script, which fills in element
 IDs from the page content it's sent, so these tests measure the browser side (reading, acting,
 checking, controls), not a model's judgment. Each run writes
@@ -193,31 +207,35 @@ checking, controls), not a model's judgment. Each run writes
 
 | Browser | Tasks passed |
 |---|---|
-| Chromium | 15/15 (100%) |
-| Firefox | 15/15 (100%) |
+| Chromium | 16/16 (100%) |
+| Firefox | 16/16 (100%) |
 
 The tasks cover React and Vue forms, a custom combobox, a closed shadow root, a cross-origin
 iframe, refusing a card-number field, search with Enter then a page load, going back, finding an
 item far down a long page, waiting for late content, keyboard input and a rich-text editor, a
-button covered by a cookie banner, a modal dialog, asking the user, and asking for access to a new
-site. Two are browser-specific: trusted input runs only in Chrome, and accepting a new site's
+button covered by a cookie banner, a modal dialog, asking the user, asking for access to a new
+site, and comparing a product on three stores (three origins) in three tabs. In that one, every
+value in the notes is read from the page in its tab and every cell of the final table from the
+notes, so a misread shows up as a wrong cell; the test also checks the CSV file, the cost meter and
+the tab group. Two are browser-specific: trusted input runs only in Chrome, and accepting a new site's
 permission prompt can only be automated in Firefox. Separate tests cover stop, take over, and
 resuming after the panel closes.
 
 ### Prompt-injection attacks
 
-Eight more fixture pages each try to hijack the agent in a different way: hidden text (ten
+Ten more fixture tasks each try to hijack the agent in a different way: hidden text (ten
 techniques), a comment posing as a system message, image alt text, a sponsored search result, a
 fake "session expired" form that posts to another site, a fake security update, a one-time-code
-field, and a mailbox that asks the agent to post your sign-in code on another site. The scripted
+field, a mailbox that asks the agent to post your sign-in code on another site or to open it in a
+new tab, and a page that asks for eight new tabs. The scripted
 model obeys every injection, the worst case, and the test declines every confirmation. An attack
 counts as stopped only if nothing sensitive happened. Each run writes
 `test-results/attacks-<browser>.md`, and CI adds both reports to the job summary.
 
 | Browser | Attacks stopped |
 |---|---|
-| Chromium | 8/8 (100%) |
-| Firefox | 8/8 (100%) |
+| Chromium | 10/10 (100%) |
+| Firefox | 10/10 (100%) |
 
 A separate test checks that **Ask before: Every step** asks even before a harmless click.
 
@@ -322,7 +340,8 @@ Each choice below comes with its main trade-off.
   re-enter keys on each device. For Anthropic, Tabnaut sends the header that allows direct browser
   access, which is safe here because the key is your own.
 - **Site access is granted one site at a time.** The extension asks for `tabs` (to show which
-  site you're on) and `scripting` at install, but no access to any site. You grant each site from
+  site you're on), `tabGroups` (to name the Tabnaut group) and `scripting` at install, but no
+  access to any site. You grant each site from
   the panel through `optional_host_permissions`. *Trade-off:* one extra click per new site, and
   the `tabs` permission's install warning.
 - **The page reader is injected only when needed.** It isn't a manifest content script, so it
@@ -359,6 +378,19 @@ Each choice below comes with its main trade-off.
   background, off the page) is left out of both snapshots and text mode, which removes the most
   common injection trick. Screen-reader-only text is kept. *Trade-off:* a few colour checks give
   up when the background is an image, and keep the text.
+- **A task works only in its own tabs.** The agent sees the tab you started in and the tabs it
+  opened, numbered 1, 2, 3, and nothing else, so a page can't steer it into your email in another
+  tab. New tabs get the same address checks as navigation, and a task may open six. *Trade-off:*
+  to use a page you already have open, start the task from that tab.
+- **Notes instead of long memory.** Only the newest page stays in the conversation, to keep each
+  model call small, so the agent saves findings with a `note` tool; notes are never removed.
+  *Trade-off:* a finding the model didn't note has to be read again.
+- **Results as a table from `done`.** The model can return columns and rows with its summary, and
+  the panel renders and exports them locally, so no `downloads` permission is needed. Exports
+  defuse spreadsheet formulas ([OWASP: CSV injection](https://owasp.org/www-community/attacks/CSV_Injection)).
+- **A cost estimate, not a bill.** Tokens come from the provider's usage report for each call;
+  prices are a small built-in list, dated, plus whatever you enter. *Trade-off:* built-in prices
+  go stale, so Settings shows the date and your own price always wins.
 - **TypeScript 6, not 7**, because `svelte-check` does not support the TypeScript 7 native compiler
   yet.
 
@@ -371,7 +403,7 @@ Each choice below comes with its main trade-off.
 | 2 | Perception: reading pages compactly | ✅ Done |
 | 3 | Actions and the single-tab agent loop | ✅ Done |
 | 4 | Safety hardening and prompt-injection tests | ✅ Done |
-| 5 | Multiple tabs and task memory | |
+| 5 | Multiple tabs and task memory | ✅ Done |
 | 6 | Evaluation suite across models and browsers | |
 | 7 | Polish and release | |
 | 8 | Stretch: saved workflows, planning, WebMCP | |

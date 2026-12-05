@@ -1,3 +1,6 @@
+import type { ResultTable } from '@/agent/tools';
+import type { UsageTotal } from '@/llm/pricing';
+
 export type ChatRole = 'user' | 'assistant';
 
 export type ChatStatus = 'streaming' | 'done' | 'stopped' | 'error';
@@ -15,13 +18,17 @@ export interface ChatMessage {
   activity?: ChatActivity[];
   /** How an agent task ended, when it didn't simply succeed. */
   outcome?: 'failed' | 'step-limit' | 'stuck';
+  /** Structured results from a task. */
+  table?: ResultTable;
+  /** Tokens (and cost) the turn used; `local` when the model ran on the user's machine. */
+  usage?: UsageTotal & { local?: boolean };
 }
 
 /** Something the assistant did during a turn, shown above its reply. */
 export interface ChatActivity {
   id: string;
-  /** A step (tool call), the model's commentary, or a question for the user. */
-  kind?: 'step' | 'note' | 'question';
+  /** A step (tool call), the model's commentary, a question for the user, or a saved finding. */
+  kind?: 'step' | 'note' | 'question' | 'finding';
   /** Short description, e.g. "Read example.com". */
   label: string;
   status: 'running' | 'done' | 'error';

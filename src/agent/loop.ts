@@ -5,13 +5,13 @@
  * stops it. The loop owns the message list, so it can save a checkpoint after
  * every step and drop stale page content before each call.
  */
-import { type LanguageModel, type ModelMessage, streamText } from 'ai';
+import { type LanguageModel, type LanguageModelUsage, type ModelMessage, streamText } from 'ai';
 import type { ChatMessage } from '@/chat/types';
 import { isStopped, type RunControl, stopped } from './control';
 import { GUARD_WARNING, LoopGuard } from './guard';
 import { RESUME_NOTE, SYSTEM_PROMPT, TAKEOVER_NOTE } from './prompt';
 import { pruneOldPages } from './prune';
-import { type AgentHost, agentTools, type HostResult } from './tools';
+import { type AgentHost, agentTools, type HostResult, type ResultTable } from './tools';
 
 /** The most model calls one task may make. The user can say "continue" for more. */
 export const MAX_STEPS = 30;
@@ -32,6 +32,8 @@ export interface AgentEvents {
   onStep?(event: StepEvent): void;
   /** Called after every complete step with everything needed to resume. */
   onCheckpoint?(messages: ModelMessage[], steps: number): void | Promise<void>;
+  /** Tokens used by each model call, for the cost meter. */
+  onUsage?(usage: LanguageModelUsage): void;
 }
 
 export type AgentStatus = 'answered' | 'done' | 'step-limit' | 'stuck';
@@ -41,6 +43,8 @@ export interface AgentOutcome {
   /** What to show as the reply: the answer, or the summary from `done`. */
   text: string;
   success?: boolean;
+  /** Structured results from `done`. */
+  table?: ResultTable;
   steps: number;
 }
 
@@ -84,7 +88,7 @@ export async function runAgent({
   let steps = resume?.steps ?? 0;
   const startSteps = steps;
   const guard = new LoopGuard();
-  let finished: { summary: string; success: boolean } | null = null;
+  let finished: { summary: string; success: boolean; table?: ResultTable } | null = null;
   let stuck = false;
   let answer = '';
   const failed = new Set<string>();
@@ -100,8 +104,8 @@ export async function runAgent({
       }
       return verdict === 'warn' ? `${GUARD_WARNING}\n\n${result.text}` : result.text;
     },
-    finish: (summary, success) => {
-      finished = { summary, success };
+    finish: (summary, success, table) => {
+      finished = { summary, success, ...(table ? { table } : {}) };
     },
     failure: (error, callId) => {
       if (isStopped(error) || control.signal.aborted) throw stopped();
@@ -176,6 +180,11 @@ export async function runAgent({
     if (control.signal.aborted) throw stopped();
 
     messages = [...messages, ...(await result.responseMessages)];
+    try {
+      events.onUsage?.(await result.usage);
+    } catch {
+      // Some servers don't report usage; the meter just doesn't count this call.
+    }
     await events.onCheckpoint?.(messages, steps);
 
     if (calledTools) {
@@ -184,8 +193,16 @@ export async function runAgent({
       answer += (answer && text ? '\n\n' : '') + text;
     }
 
-    const done = finished as { summary: string; success: boolean } | null;
-    if (done) return { status: 'done', text: done.summary, success: done.success, steps };
+    const done = finished as { summary: string; success: boolean; table?: ResultTable } | null;
+    if (done) {
+      return {
+        status: 'done',
+        text: done.summary,
+        success: done.success,
+        ...(done.table ? { table: done.table } : {}),
+        steps,
+      };
+    }
     if (stuck) return { status: 'stuck', text: STUCK_MESSAGE, steps };
     if (!calledTools) return { status: 'answered', text: answer, steps };
   }

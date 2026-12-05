@@ -1,4 +1,5 @@
 import type { ModelMessage } from 'ai';
+import type { TaskTabsState } from './task-tabs';
 
 /**
  * A running task is saved to `storage.session` after every step, so closing
@@ -9,8 +10,10 @@ import type { ModelMessage } from 'ai';
 const KEY = 'agentRun';
 
 export interface AgentCheckpoint {
-  /** The tab the task works on. */
+  /** The tab the task started in. */
   tabId: number;
+  /** Every tab the task uses, and which one is current. */
+  tabs?: TaskTabsState;
   /** The user's request, shown when offering to resume. */
   task: string;
   messages: ModelMessage[];

@@ -34,7 +34,7 @@ describe('manifest config', () => {
     for (const browser of ['chrome', 'firefox'] as const) {
       const manifest = await manifestFor(browser);
       expect(manifest.host_permissions).toBeUndefined();
-      expect(manifest.permissions).toEqual(['storage', 'scripting', 'tabs']);
+      expect(manifest.permissions).toEqual(['storage', 'scripting', 'tabs', 'tabGroups']);
       expect(manifest.optional_host_permissions).toEqual(['<all_urls>']);
       expect(manifest.content_scripts).toBeUndefined();
     }

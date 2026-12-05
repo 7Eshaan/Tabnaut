@@ -45,18 +45,38 @@ interface Reply {
   delayMs?: number;
 }
 
-/** Fills `$id` references and `{{vars}}` in script arguments. */
-function fill(value: unknown, page: string, vars: Record<string, string>): unknown {
+/** What script arguments can read: the latest page content, and the whole task so far. */
+interface Seen {
+  page: string;
+  all: string;
+}
+
+/**
+ * Fills script arguments: `$id` references, `{{vars}}`, `$match` (the first
+ * capture group of a pattern in the latest page, or anywhere in the task with
+ * `in: 'all'`, e.g. in earlier notes) and `$join` (concatenates its parts).
+ */
+function fill(value: unknown, seen: Seen, vars: Record<string, string>): unknown {
   if (typeof value === 'string')
     return value.replace(/\{\{(\w+)\}\}/g, (_, name) => vars[name] ?? '');
+  if (Array.isArray(value)) return value.map((inner) => fill(inner, seen, vars));
   if (value && typeof value === 'object' && '$id' in value) {
-    const id = resolveId(page, value as { $id: string; then?: string });
+    const id = resolveId(seen.page, value as { $id: string; then?: string });
     // An unknown element: send an ID that can't exist, so the failure shows.
     return id ?? 999_999;
   }
+  if (value && typeof value === 'object' && '$match' in value) {
+    const { $match, in: where } = value as { $match: string; in?: 'page' | 'all' };
+    const match = new RegExp($match).exec(where === 'all' ? seen.all : seen.page);
+    // Nothing found: an empty value, so a wrong result shows up in the checks.
+    return match?.[1] ?? '';
+  }
+  if (value && typeof value === 'object' && '$join' in value) {
+    return (value as { $join: unknown[] }).$join.map((part) => fill(part, seen, vars)).join('');
+  }
   if (value && typeof value === 'object') {
     return Object.fromEntries(
-      Object.entries(value).map(([key, inner]) => [key, fill(inner, page, vars)]),
+      Object.entries(value).map(([key, inner]) => [key, fill(inner, seen, vars)]),
     );
   }
   return value;
@@ -91,7 +111,14 @@ function scriptedStep(body: ChatRequest, vars: Record<string, string>): Reply | 
     .reverse()
     .map((message) => contentText(message.content))
     .find((text) => text.includes('page_content'));
-  const args = fill(step.args, page ?? '', vars);
+  // Tool-call arguments (such as notes) are part of what the task has seen.
+  const all = after
+    .map(
+      (message) => `${contentText(message.content)}\n${JSON.stringify(message.tool_calls ?? [])}`,
+    )
+    .join('\n')
+    .replace(/\\"/g, '"');
+  const args = fill(step.args, { page: page ?? '', all }, vars);
   return {
     toolCall: call(step.tool, args, taken),
     ...(step.delayMs ? { delayMs: step.delayMs } : {}),

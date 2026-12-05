@@ -17,6 +17,7 @@ export type AgentPrompt =
 let {
   state,
   status,
+  usage = '',
   prompt,
   onpause,
   onresume,
@@ -29,6 +30,8 @@ let {
   state: RunState;
   /** What the agent is doing now, e.g. `Step 3 · Click button "Save"`. */
   status: string;
+  /** Tokens (and cost) so far, from the cost meter. */
+  usage?: string;
   prompt: AgentPrompt | null;
   onpause: () => void;
   onresume: () => void;
@@ -102,6 +105,15 @@ const label = $derived(
 
   <div class="controls">
     <span class="status" data-testid="run-status" title={label}>{label}</span>
+    {#if usage}
+      <span
+        class="usage"
+        data-testid="run-usage"
+        title="Tokens used so far, and the estimated cost"
+      >
+        {usage}
+      </span>
+    {/if}
     {#if state === 'running'}
       <button type="button" class="icon" aria-label="Pause" title="Pause" onclick={onpause}>
         <Icon name="pause" size={16} />
@@ -153,11 +165,19 @@ const label = $derived(
 
 .status {
   margin-right: auto;
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
+}
+
+.usage {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  margin-right: 4px;
 }
 
 .run[data-state="running"] .status::before {

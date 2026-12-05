@@ -66,6 +66,11 @@ export const providerConfigSchema = z.object({
   model: z.string().default(''),
   /** Empty means "use the provider's default". */
   baseURL: z.string().default(''),
+  /** The user's price for the model, in US dollars per million tokens (for the cost meter). */
+  price: z
+    .object({ input: z.number().min(0), output: z.number().min(0) })
+    .nullable()
+    .default(null),
 });
 export type ProviderConfig = z.infer<typeof providerConfigSchema>;
 

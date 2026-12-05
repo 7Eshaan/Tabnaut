@@ -35,13 +35,16 @@ export default defineConfig({
     name: 'Tabnaut',
     description:
       'An open-source browser agent that carries out tasks on live web pages, with you in control.',
-    // `tabs` shows the current tab's address (to offer "Allow on this site");
-    // `scripting` injects the page reader on demand. Page access itself is
-    // granted per site at runtime, never at install.
+    // `tabs` shows the current tab's address (to offer "Allow on this site")
+    // and lists the task's tabs; `scripting` injects the page reader on
+    // demand. Page access itself is granted per site at runtime, never at
+    // install.
     permissions: [
       'storage',
       'scripting',
       'tabs',
+      // Names the "Tabnaut" group that holds the tabs a task opens.
+      'tabGroups',
       // Trusted input (Chrome only). Chrome can't grant `debugger` at runtime,
       // so it's left out of store builds; build with TABNAUT_TRUSTED_INPUT=1
       // to include it. E2E builds include it to test that code path.
