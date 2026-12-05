@@ -72,44 +72,43 @@ function onkeydown(event: KeyboardEvent) {
 .save {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 8px;
-  padding: 10px;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+  padding: var(--s-4);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--card-edge);
 }
 
 label {
-  font-size: 12px;
-  font-weight: 600;
-}
-
-input {
-  font: inherit;
-  padding: 5px 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--text);
+  font-weight: 500;
 }
 
 .muted {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--t-small);
   color: var(--muted);
 }
 
 .steps {
-  margin: 0;
-  padding-left: 20px;
-  max-height: 140px;
+  margin: var(--s-1) 0 0;
+  padding: var(--s-2) var(--s-3) var(--s-2) var(--s-6);
+  max-height: 160px;
   overflow: auto;
-  font-size: 12px;
+  font-size: var(--t-small);
+  line-height: 1.5;
+  border-radius: var(--r-sm);
+  background: var(--bg);
+}
+
+.steps li + li {
+  margin-top: 2px;
 }
 
 .actions {
   display: flex;
-  gap: 6px;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
 }
 </style>

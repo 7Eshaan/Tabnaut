@@ -74,7 +74,7 @@ test('the sidebar says hello and reaches the background event page', async ({ dr
   await driver.get(extensionUrl('sidepanel.html'));
 
   const heading = await driver.wait(until.elementLocated(By.css('h1')), 10_000);
-  expect(await heading.getText()).toBe('Hello Tabnaut');
+  expect(await heading.getText()).toBe('Browser tasks, done in front of you');
 
   const status = await driver.findElement(By.css('[data-testid="status"]'));
   await driver.wait(async () => (await status.getAttribute('data-state')) !== 'checking', 10_000);

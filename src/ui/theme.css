@@ -1,39 +1,101 @@
+@import "./fonts.css";
+
+/*
+ * Tabnaut's design tokens and base controls.
+ *
+ * Neutral, warm grounds with one blue accent (from the icon) for the main
+ * action, focus, links and state. Geist for text, Geist Mono for page
+ * snapshots. Weights 400 and 500 only. Spacing on a 4/8 scale. Motion is the
+ * hover and press layer only, and rests under reduced motion.
+ */
 :root {
   color-scheme: light dark;
-  --bg: #ffffff;
-  --surface: #f3f4f8;
-  --surface-2: #e9ebf3;
-  --border: #e2e4ec;
-  --text: #171a2e;
-  --muted: #5b6077;
-  --accent: #4f5bd5;
+
+  /* Grounds and ink */
+  --bg: #f7f6f3;
+  --surface: #ffffff;
+  --surface-2: #efede8;
+  --ink: #1c1a17;
+  --text: #1c1a17;
+  --muted: #605c55;
+  --border: rgb(28 26 23 / 13%);
+  --border-strong: rgb(28 26 23 / 24%);
+  --card-edge: none;
+
+  /* One accent, and state colours */
+  --accent: #1f5fbf;
+  --accent-hover: #1a4f9f;
   --accent-text: #ffffff;
-  --accent-soft: #e8eafc;
-  --ok: #14804a;
-  --warn: #9a6400;
-  --warn-soft: #fdf3dc;
-  --danger: #c4314b;
-  --radius: 10px;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  font-size: 14px;
-  line-height: 1.45;
+  --accent-soft: #e7eefa;
+  --ring: rgb(31 95 191 / 22%);
+  --ok: #17764a;
+  --warn: #8a5800;
+  --warn-soft: #fbf2df;
+  --warn-edge: rgb(138 88 0 / 30%);
+  --danger: #b3263e;
+  --danger-soft: #fbe9ec;
+
+  /* Shape */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --radius: var(--r-md);
+
+  /* Spacing */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+
+  /* Type */
+  --font: "Geist", ui-sans-serif, sans-serif;
+  --mono: "Geist Mono", ui-monospace, monospace;
+  --t-small: 13px;
+  --t-body: 15px;
+  --t-lead: 16px;
+  --t-title: 18px;
+  --t-h1: 26px;
+
+  /* Motion */
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --m-in: 150ms;
+  --m-out: 120ms;
+  --m-press: 90ms;
+
+  font-family: var(--font);
+  font-size: var(--t-body);
+  line-height: 1.55;
+  font-feature-settings: "ss01", "cv11";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #14162a;
-    --surface: #1e2138;
-    --surface-2: #272b47;
-    --border: #2c3050;
-    --text: #e8e9f3;
-    --muted: #9aa0bd;
-    --accent: #8b93ff;
-    --accent-text: #10122a;
-    --accent-soft: #262a52;
-    --ok: #4ade80;
-    --warn: #fbbf24;
-    --warn-soft: #3a2f12;
-    --danger: #f87171;
+    --bg: #0e0e10;
+    --surface: #161618;
+    --surface-2: #1f1f22;
+    --ink: #edebe7;
+    --text: #edebe7;
+    --muted: #a19e98;
+    --border: rgb(237 235 231 / 11%);
+    --border-strong: rgb(237 235 231 / 22%);
+    --card-edge: inset 0 1px 0 rgb(255 255 255 / 5%);
+
+    --accent: #7ba6f2;
+    --accent-hover: #9bbcf6;
+    --accent-text: #0b1322;
+    --accent-soft: #15223a;
+    --ring: rgb(123 166 242 / 28%);
+    --ok: #5cc98f;
+    --warn: #e9b65a;
+    --warn-soft: #251d0e;
+    --warn-edge: rgb(233 182 90 / 32%);
+    --danger: #f08a99;
+    --danger-soft: #2a1418;
   }
 }
 
@@ -41,8 +103,18 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  /* Chrome's default extension-page stylesheet shrinks body text to 75%. */
+  /* Chrome's default extension-page stylesheet sets its own font on body and
+     shrinks the text to 75%. */
+  font-family: var(--font);
   font-size: 1rem;
+}
+
+h1,
+h2,
+h3 {
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
 }
 
 button,
@@ -51,74 +123,165 @@ select,
 textarea {
   font: inherit;
   color: inherit;
+  letter-spacing: inherit;
 }
 
+/* Buttons: one look. A quiet outline by default; .primary is the one filled
+   button for the main action in each place. */
 button {
-  cursor: pointer;
-  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  min-height: 36px;
+  padding: 0 var(--s-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
   background: var(--surface);
-  border-radius: var(--radius);
-  padding: 7px 12px;
-}
-
-button:hover:not(:disabled) {
-  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    background-color var(--m-out) var(--ease),
+    border-color var(--m-out) var(--ease),
+    color var(--m-out) var(--ease),
+    transform var(--m-out) var(--ease);
 }
 
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
-  font-weight: 600;
-}
-
-button.primary:hover:not(:disabled) {
-  background: var(--accent);
-  filter: brightness(1.08);
 }
 
 button.icon {
-  display: inline-grid;
-  place-items: center;
-  padding: 6px;
+  min-height: 0;
+  width: 34px;
+  height: 34px;
+  padding: 0;
   border-color: transparent;
   background: transparent;
   color: var(--muted);
 }
 
-button.icon:hover:not(:disabled) {
+button.icon.active,
+button.icon[aria-pressed="true"] {
   color: var(--text);
+  background: var(--surface-2);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button:hover:not(:disabled) {
+    transition-duration: var(--m-in);
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+  }
+
+  button.primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+
+  button.icon:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--surface-2);
+    border-color: transparent;
+  }
+}
+
+/* The step and press move only when motion is welcome. */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  button.primary:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  button:active:not(:disabled) {
+    transition-duration: var(--m-press);
+    transform: translateY(0) scale(0.985);
+  }
 }
 
 button:disabled {
   cursor: not-allowed;
-  opacity: 0.55;
+  opacity: 0.5;
 }
 
+/* Fields */
 input[type="text"],
 input[type="password"],
 input[type="url"],
+input[type="email"],
+input[type="number"],
+input:not([type]),
+select,
 textarea {
   box-sizing: border-box;
   width: 100%;
-  padding: 8px 10px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
+  min-height: 40px;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-strong);
   background: var(--surface);
+  color: var(--text);
+  transition:
+    border-color 140ms var(--ease),
+    box-shadow 140ms var(--ease);
 }
 
-input:focus-visible,
-textarea:focus-visible,
-select:focus-visible,
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+input[type="text"]:focus,
+input[type="password"]:focus,
+input[type="url"]:focus,
+input[type="email"]:focus,
+input[type="number"]:focus,
+input:not([type]):focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+input[type="radio"],
+input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+/* Focus: a 2px ring in the accent, 2px off the control, never animated. */
 summary:focus-visible,
 a:focus-visible,
-button:focus-visible {
+button:focus-visible,
+input[type="radio"]:focus-visible,
+input[type="checkbox"]:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 a {
   color: var(--accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+code,
+kbd {
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+
+::selection {
+  background: var(--accent-soft);
 }
 
 .visually-hidden {
@@ -128,4 +291,12 @@ a {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --m-in: 0ms;
+    --m-out: 0ms;
+    --m-press: 0ms;
+  }
 }

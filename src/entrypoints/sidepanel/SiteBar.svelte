@@ -30,15 +30,16 @@ let {
 .site {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s-2);
   min-width: 0;
-  font-size: 12px;
+  min-height: 28px;
+  font-size: var(--t-small);
   color: var(--muted);
-  padding: 0 2px 8px;
+  padding: 0 var(--s-1) var(--s-2);
 }
 
 .host {
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -54,9 +55,8 @@ let {
 
 .allow {
   margin-left: auto;
-  font-size: 12px;
-  padding: 3px 10px;
-  border-color: var(--accent);
-  color: var(--accent);
+  min-height: 28px;
+  padding: 0 var(--s-3);
+  font-size: var(--t-small);
 }
 </style>

@@ -72,10 +72,12 @@ function save(kind: 'csv' | 'md') {
 
 <style>
 .results {
-  margin: 8px 0 0;
+  margin: var(--s-3) 0 0;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   overflow: hidden;
+  background: var(--surface);
+  box-shadow: var(--card-edge);
 }
 
 .scroll {
@@ -86,12 +88,13 @@ function save(kind: 'csv' | 'md') {
 table {
   border-collapse: collapse;
   width: 100%;
-  font-size: 12.5px;
+  font-size: var(--t-small);
+  font-variant-numeric: tabular-nums;
 }
 
 th,
 td {
-  padding: 5px 8px;
+  padding: var(--s-2) var(--s-3);
   text-align: left;
   vertical-align: top;
   border-bottom: 1px solid var(--border);
@@ -101,8 +104,8 @@ td {
 th {
   position: sticky;
   top: 0;
-  background: var(--surface);
-  font-weight: 600;
+  background: var(--surface-2);
+  font-weight: 500;
 }
 
 tbody tr:last-child td {
@@ -112,11 +115,10 @@ tbody tr:last-child td {
 .actions {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
+  gap: var(--s-1);
+  padding: var(--s-2) var(--s-2) var(--s-2) var(--s-3);
   border-top: 1px solid var(--border);
-  background: var(--surface);
-  font-size: 12px;
+  font-size: var(--t-small);
 }
 
 .count {
@@ -125,10 +127,8 @@ tbody tr:last-child td {
 }
 
 .actions button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  padding: 3px 9px;
+  min-height: 30px;
+  padding: 0 var(--s-3);
+  font-size: var(--t-small);
 }
 </style>

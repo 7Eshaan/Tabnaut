@@ -6,7 +6,7 @@
  */
 import { frameOffset } from './dom';
 
-const ACCENT = '#4f5bd5';
+const ACCENT = '#1f5fbf';
 const PAUSED = '#868e96';
 const HIGHLIGHT_MS = 900;
 
@@ -52,7 +52,7 @@ export class AgentOverlay {
       padding: '4px 10px',
       borderRadius: '999px',
       color: '#fff',
-      font: '600 12px/18px system-ui, sans-serif',
+      font: '500 12px/18px system-ui, sans-serif',
       boxShadow: '0 2px 8px rgba(0, 0, 0, 0.25)',
     });
     frame.append(pill);
@@ -102,7 +102,7 @@ export class AgentOverlay {
       height: `${box.height + 6}px`,
       border: `2px solid ${ACCENT}`,
       borderRadius: '4px',
-      background: 'rgba(79, 91, 213, 0.12)',
+      background: 'rgba(31, 95, 191, 0.12)',
       boxSizing: 'border-box',
     });
     const tag = this.doc.createElement('span');
@@ -113,7 +113,7 @@ export class AgentOverlay {
       top: box.y + offset.y > 20 ? '-20px' : '100%',
       background: ACCENT,
       color: '#fff',
-      font: '600 11px/16px system-ui, sans-serif',
+      font: '500 11px/16px system-ui, sans-serif',
       padding: '1px 6px',
       borderRadius: '3px',
       whiteSpace: 'nowrap',

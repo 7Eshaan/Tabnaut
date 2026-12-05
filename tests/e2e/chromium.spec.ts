@@ -65,7 +65,9 @@ test.describe('foundations', () => {
     const page = await context.newPage();
     await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
 
-    await expect(page.getByRole('heading', { name: 'Hello Tabnaut' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'Browser tasks, done in front of you' }),
+    ).toBeVisible();
     const status = page.getByTestId('status');
     await expect(status).toHaveAttribute('data-state', 'connected');
     await expect(status).toHaveText(/Chrome · v\d+\.\d+\.\d+/);

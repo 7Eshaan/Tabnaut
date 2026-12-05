@@ -84,7 +84,7 @@ function hostOf(url: string): string {
             <div class="actions">
               <button
                 type="button"
-                class="primary"
+                class="run"
                 disabled={!canRun}
                 aria-label={`Run ${workflow.name}`}
                 onclick={() => onrun(workflow)}
@@ -112,24 +112,25 @@ function hostOf(url: string): string {
 .workflows {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: var(--s-3);
+  padding: var(--s-4);
 }
 
 .top {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 36px;
 }
 
 h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--t-title);
 }
 
 .muted {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--t-small);
   color: var(--muted);
 }
 
@@ -139,43 +140,49 @@ ul {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--s-2);
 }
 
 li {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--card-edge);
 }
 
 .info {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   min-width: 0;
   flex: 1;
 }
 
 .name {
-  font-weight: 600;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
 .actions {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: var(--s-1);
   flex-shrink: 0;
 }
 
-.actions .primary {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.run {
+  min-height: 32px;
+  padding: 0 var(--s-3);
 }
 
 .danger {
+  min-height: 32px;
+  padding: 0 var(--s-3);
   color: var(--danger);
+  border-color: var(--danger);
 }
 </style>

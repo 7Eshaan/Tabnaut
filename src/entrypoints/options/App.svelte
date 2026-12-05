@@ -181,7 +181,7 @@ async function testConnection() {
 
 <main class="page">
   <header class="title">
-    <img src={icon} alt="" width="40" height="40">
+    <img src={icon} alt="" width="44" height="44">
     <div>
       <h1>Tabnaut settings</h1>
       <p class="muted">Choose the model Tabnaut uses. You bring your own key.</p>
@@ -189,7 +189,7 @@ async function testConnection() {
   </header>
 
   {#if loaded}
-    <form onsubmit={save}>
+    <form class="card" onsubmit={save}>
       <fieldset class="providers">
         <legend>Model provider</legend>
         {#each PROVIDER_IDS as id (id)}
@@ -378,7 +378,7 @@ async function testConnection() {
       {/if}
     </form>
 
-    <section class="agent" data-testid="agent-settings">
+    <section class="card agent" data-testid="agent-settings">
       <h2>Agent</h2>
       <fieldset class="approval">
         <legend>Ask before</legend>
@@ -442,62 +442,49 @@ async function testConnection() {
 
 <style>
 .page {
-  max-width: 640px;
+  max-width: 680px;
   margin: 0 auto;
-  padding: 32px 20px 48px;
+  padding: var(--s-7) var(--s-5) 64px;
+  font-size: var(--t-lead);
 }
 
 .title {
   display: flex;
-  gap: 14px;
+  gap: var(--s-4);
   align-items: center;
-  margin-bottom: 24px;
+  margin-bottom: var(--s-6);
 }
 
 .title img {
-  border-radius: 10px;
+  border-radius: var(--r-md);
 }
 
 h1 {
   margin: 0;
-  font-size: 22px;
-}
-
-h2 {
-  font-size: 15px;
-  margin: 0 0 8px;
-}
-
-.agent {
-  margin-top: 28px;
-}
-
-.approval {
-  margin: 0 0 16px;
-  padding: 0;
-  border: 0;
-}
-
-.approval legend {
-  font-weight: 600;
-  margin-bottom: 6px;
-}
-
-.approval label {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.toggle {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  font-weight: 600;
+  font-size: 30px;
+  letter-spacing: -0.03em;
 }
 
 .title p {
-  margin: 2px 0 0;
+  margin: var(--s-1) 0 0;
+}
+
+h2 {
+  font-size: var(--t-title);
+  margin: 0 0 var(--s-3);
+}
+
+.card {
+  padding: var(--s-6);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--card-edge);
+}
+
+.card + .card,
+.card + .privacy {
+  margin-top: var(--s-4);
 }
 
 .muted {
@@ -505,64 +492,88 @@ h2 {
 }
 
 .small {
-  font-size: 12.5px;
+  font-size: 14px;
+}
+
+legend {
+  font-weight: 500;
+  margin-bottom: var(--s-3);
+  padding: 0;
 }
 
 fieldset.providers {
   border: 0;
   padding: 0;
-  margin: 0 0 20px;
+  margin: 0 0 var(--s-6);
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 10px;
-}
-
-legend {
-  font-weight: 600;
-  margin-bottom: 10px;
+  gap: var(--s-3);
 }
 
 .provider {
   display: grid;
   grid-template-columns: auto 1fr;
-  column-gap: 10px;
+  column-gap: var(--s-3);
   row-gap: 2px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  padding: var(--s-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
   cursor: pointer;
-  background: var(--surface);
+  transition:
+    border-color var(--m-out) var(--ease),
+    background-color var(--m-out) var(--ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .provider:hover {
+    transition-duration: var(--m-in);
+    background: var(--bg);
+  }
 }
 
 .provider.selected {
   border-color: var(--accent);
-  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--surface);
 }
 
 .provider input {
   grid-row: span 2;
-  margin: 2px 0 0;
-  accent-color: var(--accent);
+  margin: 3px 0 0;
 }
 
 .provider-name {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .fields {
   display: grid;
-  gap: 16px;
+  gap: var(--s-5);
 }
 
 .field label {
   display: block;
-  font-weight: 600;
-  margin-bottom: 6px;
+  font-weight: 500;
+  margin-bottom: var(--s-2);
+}
+
+.fields input {
+  min-height: 44px;
 }
 
 .with-button {
   display: flex;
-  gap: 8px;
+  gap: var(--s-2);
+}
+
+.with-button button {
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+.with-button button.icon {
+  width: 44px;
+  height: 44px;
 }
 
 fieldset.price {
@@ -571,81 +582,90 @@ fieldset.price {
   margin: 0;
 }
 
-fieldset.price legend {
-  margin-bottom: 6px;
-}
-
 .price-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 14px;
+  gap: var(--s-2) var(--s-4);
 }
 
 .field .price-row label {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--s-2);
   margin: 0;
   font-weight: 400;
 }
 
 .price-row input {
-  width: 7em;
-}
-
-.with-button button {
-  white-space: nowrap;
+  width: 8em;
 }
 
 .hint {
-  margin: 6px 0 0;
-  font-size: 12.5px;
+  margin: var(--s-2) 0 0;
+  font-size: 14px;
+  line-height: 1.6;
   color: var(--muted);
 }
 
 code {
-  font-size: 12px;
+  font-size: 13px;
   background: var(--surface-2);
-  padding: 1px 4px;
-  border-radius: 4px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
 }
 
 .note,
-.privacy,
 .checks {
-  margin-top: 20px;
-  padding: 12px 14px;
-  border-radius: var(--radius);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  margin-top: var(--s-5);
+  padding: var(--s-4);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  font-size: 14px;
+  line-height: 1.6;
 }
 
-.privacy p,
+.note strong {
+  font-weight: 500;
+}
+
+.checks h2 {
+  font-size: var(--t-lead);
+  margin-bottom: var(--s-2);
+}
+
 .checks p {
-  margin: 4px 0;
-}
-
-.privacy p {
-  color: var(--muted);
+  margin: var(--s-1) 0;
 }
 
 .actions {
   display: flex;
-  gap: 10px;
-  margin-top: 20px;
+  gap: var(--s-2);
+  margin-top: var(--s-6);
+}
+
+.actions button {
+  min-height: 44px;
+  padding: 0 var(--s-5);
 }
 
 .saved {
-  margin: 10px 0 0;
+  margin: var(--s-3) 0 0;
   color: var(--muted);
 }
 
 .good,
 .bad {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: flex-start;
+  gap: var(--s-2);
+}
+
+.good :global(svg),
+.bad :global(svg) {
+  flex: none;
+  margin-top: 3px;
 }
 
 .good {
@@ -654,5 +674,44 @@ code {
 
 .bad {
   color: var(--danger);
+}
+
+.approval {
+  margin: 0 0 var(--s-4);
+  padding: 0;
+  border: 0;
+}
+
+.approval label,
+.toggle {
+  display: flex;
+  gap: var(--s-3);
+  align-items: center;
+  margin-top: var(--s-3);
+}
+
+.approval .small,
+.agent > .small {
+  margin: var(--s-1) 0 0 28px;
+}
+
+.toggle {
+  font-weight: 500;
+}
+
+.privacy {
+  padding: var(--s-5) var(--s-6);
+}
+
+.privacy h2 {
+  font-size: var(--t-lead);
+  margin-bottom: var(--s-2);
+}
+
+.privacy p {
+  margin: var(--s-1) 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--muted);
 }
 </style>

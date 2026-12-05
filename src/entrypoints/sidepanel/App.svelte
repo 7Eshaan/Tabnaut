@@ -668,7 +668,11 @@ const OUTCOME_TAGS = {
     </button>
   </header>
 
-  <main class="scroll" bind:this={scroller}>
+  <!-- A region that scrolls must be reachable from the keyboard (WCAG 2.1.1, axe's
+       scrollable-region-focusable), and it may hold no focusable content mid-task. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: see above -->
+  <main class="scroll" bind:this={scroller} tabindex="0" aria-label="Conversation and tools">
     {#if inspecting}
       <Inspector {access} {reader} {allSites} onclose={() => (inspecting = false)} />
     {:else if showWorkflows}
@@ -686,15 +690,17 @@ const OUTCOME_TAGS = {
       />
     {:else if messages.length === 0}
       <section class="welcome">
-        <img class="hero" src={icon} alt="" width="64" height="64">
-        <h1>Hello Tabnaut</h1>
-        <p>
+        <img class="hero" src={icon} alt="" width="44" height="44">
+        <h1>Browser tasks, done in front of you</h1>
+        <p class="lead">
           Give Tabnaut a task on the page you're on, like filling in a form or finding something,
-          and watch it work step by step. You can pause, take over or stop it at any time.
+          and watch each step. Pause, take over or stop at any time.
         </p>
-        <p class="small">
-          It only works on sites you allow, and asks before anything hard to undo.
-        </p>
+        <ul class="facts">
+          <li><Icon name="globe" size={16} /> Works only on sites you allow</li>
+          <li><Icon name="shield" size={16} /> Asks before anything hard to undo</li>
+          <li><Icon name="workflow" size={16} /> Save a task and run it again</li>
+        </ul>
         {#if !resolved.ok}
           <div class="callout" data-testid="setup-callout">
             <p>{RESOLVE_MESSAGES[resolved.reason]}</p>
@@ -876,134 +882,194 @@ const OUTCOME_TAGS = {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  background: var(--bg);
 }
 
 .bar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 10px 8px 14px;
+  gap: 2px;
+  height: 52px;
+  flex: none;
+  padding: 0 var(--s-2) 0 var(--s-4);
+  background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
 
+.bar img {
+  margin-right: var(--s-2);
+}
+
 .name {
-  font-weight: 600;
-  margin-right: auto;
+  font-weight: 500;
+  font-size: var(--t-lead);
+  letter-spacing: -0.01em;
 }
 
 .model {
-  max-width: 50%;
+  min-height: 28px;
+  max-width: 38%;
+  margin: 0 auto 0 var(--s-2);
+  padding: 0 var(--s-3);
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  padding: 3px 9px;
+  font-size: var(--t-small);
+  font-weight: 400;
   border-radius: 999px;
+  border-color: var(--border);
+  background: transparent;
   color: var(--muted);
 }
 
 .scroll {
   flex: 1;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
+/* Focusable so the keyboard can scroll it; the ring sits inside the edges. */
+.scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Welcome */
 .welcome {
   min-height: 100%;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  align-items: center;
   justify-content: center;
-  text-align: center;
-  padding: 24px 20px;
-  gap: 10px;
+  padding: var(--s-6) var(--s-5);
+  gap: var(--s-4);
 }
 
 .hero {
-  border-radius: 16px;
+  border-radius: var(--r-md);
 }
 
 h1 {
   margin: 0;
-  font-size: 21px;
+  font-size: var(--t-h1);
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  max-width: 14ch;
+  text-wrap: balance;
 }
 
-.welcome p {
+.lead {
   margin: 0;
-  max-width: 34ch;
+  max-width: 40ch;
+  font-size: var(--t-lead);
   color: var(--muted);
+  text-wrap: pretty;
 }
 
-.small {
-  font-size: 12.5px;
+.facts {
+  list-style: none;
+  margin: var(--s-2) 0 0;
+  padding: var(--s-1) 0;
+  display: grid;
+  border-top: 1px solid var(--border);
+}
+
+.facts li {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.facts li :global(svg) {
+  flex: none;
+  color: var(--accent);
 }
 
 .callout {
-  margin-top: 8px;
   display: grid;
-  gap: 10px;
-  justify-items: center;
-  padding: 14px;
-  border-radius: var(--radius);
-  background: var(--accent-soft);
+  gap: var(--s-3);
+  justify-items: start;
+  padding: var(--s-4);
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--card-edge);
 }
 
 .callout p {
-  color: var(--text);
+  margin: 0;
 }
 
 .status {
-  margin-top: 12px;
-  font-size: 11.5px;
+  margin: var(--s-2) 0 0;
+  font-size: var(--t-small);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .status[data-state="error"] {
   color: var(--danger);
 }
 
+/* Conversation */
 .messages {
   list-style: none;
   margin: 0;
-  padding: 14px;
+  padding: var(--s-4);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--s-5);
 }
 
 .message {
-  max-width: 92%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .message.user {
   align-self: flex-end;
-  background: var(--accent-soft);
-  padding: 8px 12px;
-  border-radius: 14px 14px 4px 14px;
+  max-width: 86%;
+  background: var(--surface-2);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-md) var(--r-md) var(--s-1) var(--r-md);
 }
 
 .message.assistant {
-  align-self: flex-start;
+  align-self: stretch;
 }
 
 .author {
   display: block;
-  font-size: 11px;
+  font-size: var(--t-small);
   color: var(--muted);
+  margin-bottom: var(--s-2);
+}
+
+.message.user .author {
   margin-bottom: 2px;
 }
 
 .text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .message[data-status="streaming"] .text::after {
-  content: "▍";
-  color: var(--accent);
-  animation: blink 1s steps(2) infinite;
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  background: var(--accent);
+  animation: caret 1s steps(2) infinite;
 }
 
-@keyframes blink {
+@keyframes caret {
   50% {
     opacity: 0;
   }
@@ -1013,19 +1079,29 @@ h1 {
   color: var(--muted);
 }
 
+/* The step log: one quiet card per reply. */
 .activity {
   list-style: none;
-  margin: 0 0 4px;
-  padding: 0;
-  font-size: 12px;
+  margin: 0 0 var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  font-size: var(--t-small);
+  line-height: 1.45;
   color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--card-edge);
 }
 
 .activity li {
   display: flex;
   align-items: flex-start;
-  gap: 5px;
-  padding: 1px 0;
+  gap: var(--s-2);
+  padding: 5px 0;
+}
+
+.activity li + li {
+  border-top: 1px solid var(--border);
 }
 
 .activity li :global(svg) {
@@ -1037,12 +1113,14 @@ h1 {
   font-style: italic;
 }
 
-.activity li[data-kind="question"] {
+.activity li[data-kind="question"],
+.activity li[data-kind="finding"] {
   color: var(--text);
 }
 
 .activity .label {
   overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .activity li[data-status="done"] :global(svg) {
@@ -1053,93 +1131,115 @@ h1 {
   color: var(--danger);
 }
 
-.icon.active {
-  color: var(--accent);
-  background: var(--accent-soft);
-}
-
 .usage {
   display: block;
-  margin-top: 4px;
-  font-size: 11px;
+  margin-top: var(--s-2);
+  font-size: var(--t-small);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
-.activity li[data-kind="finding"] {
-  color: var(--text);
-}
-
 .save-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 6px;
-  padding: 2px 8px;
-  font-size: 12px;
+  margin-top: var(--s-3);
+  min-height: 32px;
+  padding: 0 var(--s-3);
+  font-size: var(--t-small);
 }
 
 .saved {
-  display: block;
-  margin-top: 6px;
-  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  margin-top: var(--s-3);
+  font-size: var(--t-small);
   color: var(--ok);
 }
 
 .tag {
   display: inline-block;
-  margin-top: 4px;
-  font-size: 11px;
+  margin-top: var(--s-2);
+  font-size: var(--t-small);
   color: var(--warn);
 }
 
 .error {
-  margin: 4px 0 0;
+  margin: var(--s-2) 0 0;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-sm);
+  background: var(--danger-soft);
   color: var(--danger);
 }
 
+/* Composer */
 .composer {
-  padding: 10px 12px 12px;
+  flex: none;
+  padding: var(--s-3) var(--s-3) var(--s-3);
   border-top: 1px solid var(--border);
+  background: var(--bg);
 }
 
 .interrupted {
-  padding: 10px 12px;
-  margin-bottom: 8px;
-  border-radius: var(--radius);
-  background: var(--accent-soft);
-  font-size: 13px;
+  padding: var(--s-3);
+  margin-bottom: var(--s-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
 }
 
 .interrupted p {
-  margin: 0 0 8px;
+  margin: 0 0 var(--s-3);
 }
 
 .interrupted .actions {
   display: flex;
-  gap: 8px;
-}
-
-.interrupted button {
-  font-size: 12.5px;
-  padding: 4px 12px;
+  gap: var(--s-2);
 }
 
 .box {
   display: flex;
-  gap: 8px;
+  gap: var(--s-2);
   align-items: flex-end;
+  padding: var(--s-1) var(--s-1) var(--s-1) 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  transition:
+    border-color 140ms var(--ease),
+    box-shadow 140ms var(--ease);
 }
 
-textarea {
+.box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+.box textarea {
+  min-height: 0;
   resize: none;
   max-height: 160px;
   field-sizing: content;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: var(--s-2) var(--s-3);
+}
+
+.box textarea:focus {
+  box-shadow: none;
 }
 
 .send {
-  display: grid;
-  place-items: center;
-  padding: 8px;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  min-height: 0;
+  padding: 0;
+  border-radius: var(--r-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message[data-status="streaming"] .text::after {
+    animation: none;
+  }
 }
 </style>

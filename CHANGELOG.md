@@ -6,6 +6,13 @@ All notable changes to Tabnaut. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A new look for the panel and Settings: warm neutral grounds with one blue accent, the bundled
+  Geist and Geist Mono fonts (no network requests), larger text, the step log as a card, a single
+  composer box, quieter buttons, and hover and press motion that rests when the system asks for
+  reduced motion. Light and dark follow the system. The on-page highlight uses the same blue.
+
 ## [0.2.1] - 2026-12-05
 
 ### Fixed

@@ -177,15 +177,15 @@ const label = $derived(
   /* Without this the column grows to the step's full (unwrapped) text and
      pushes Pause, Take over and Stop out of a narrow panel. */
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  padding-bottom: 8px;
+  gap: var(--s-3);
+  padding-bottom: var(--s-3);
 }
 
 .controls {
   display: flex;
   align-items: center;
-  gap: 4px;
-  font-size: 12px;
+  gap: 2px;
+  font-size: var(--t-small);
 }
 
 .status {
@@ -202,7 +202,7 @@ const label = $derived(
   flex: none;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-  margin-right: 4px;
+  margin-right: var(--s-1);
 }
 
 .run[data-state="running"] .status::before {
@@ -210,53 +210,67 @@ const label = $derived(
   display: inline-block;
   width: 7px;
   height: 7px;
-  margin-right: 6px;
+  margin-right: var(--s-2);
   border-radius: 50%;
   background: var(--accent);
-  animation: pulse 1.2s ease-in-out infinite;
+  vertical-align: 1px;
+  animation: live 2.4s ease-in-out infinite;
 }
 
-@keyframes pulse {
+@keyframes live {
   50% {
-    opacity: 0.3;
+    opacity: 0.35;
   }
 }
 
 .handback {
-  font-size: 12px;
-  padding: 3px 10px;
-  border-color: var(--accent);
-  color: var(--accent);
+  min-height: 30px;
+  padding: 0 var(--s-3);
+  font-size: var(--t-small);
 }
 
 .prompt {
-  padding: 10px 12px;
-  border-radius: var(--radius);
-  background: var(--accent-soft);
-  font-size: 13px;
+  padding: var(--s-3) var(--s-4) var(--s-4);
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--card-edge);
 }
 
 .prompt p {
   margin: 0;
   display: flex;
-  gap: 6px;
+  gap: var(--s-2);
   align-items: flex-start;
 }
 
 .prompt :global(svg) {
   flex: none;
-  margin-top: 2px;
+  margin-top: 3px;
+  color: var(--accent);
 }
 
 .confirm {
   background: var(--warn-soft);
-  border: 1px solid var(--warn);
+  border-color: var(--warn-edge);
+}
+
+.confirm :global(svg) {
+  color: var(--warn);
+}
+
+.prompt strong {
+  font-weight: 500;
 }
 
 .prompt p.step {
   display: block;
-  margin-top: 6px;
-  font-weight: 600;
+  margin-top: var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
@@ -266,28 +280,28 @@ const label = $derived(
 }
 
 .details {
-  margin: 6px 0 0;
-  padding-left: 20px;
-  font-size: 12.5px;
+  margin: var(--s-2) 0 0;
+  padding-left: var(--s-5);
+  font-size: var(--t-small);
+  line-height: 1.5;
   overflow-wrap: anywhere;
+}
+
+.details li + li {
+  margin-top: 2px;
 }
 
 .hint {
   display: block;
-  margin-top: 4px;
-  font-size: 12px;
+  margin-top: var(--s-2);
+  font-size: var(--t-small);
   color: var(--muted);
 }
 
 .actions {
   display: flex;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.actions button {
-  font-size: 12.5px;
-  padding: 4px 12px;
+  gap: var(--s-2);
+  margin-top: var(--s-4);
 }
 
 .actions .hint {
@@ -297,6 +311,12 @@ const label = $derived(
 
 .prompt:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run[data-state="running"] .status::before {
+    animation: none;
+  }
 }
 </style>

@@ -233,8 +233,8 @@ function screenshot() {
 .inspector {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: var(--s-3);
+  padding: var(--s-4);
   min-height: 100%;
   box-sizing: border-box;
 }
@@ -243,37 +243,45 @@ function screenshot() {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 36px;
 }
 
 h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--t-title);
 }
 
 .tools {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
 }
 
 .segmented {
   display: inline-flex;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  overflow: hidden;
+  padding: 3px;
+  gap: 2px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
   margin-right: auto;
 }
 
 .segmented label {
-  padding: 3px 12px;
-  font-size: 12.5px;
+  padding: 4px var(--s-3);
+  border-radius: 6px;
+  font-size: var(--t-small);
+  color: var(--muted);
   cursor: pointer;
+  transition:
+    background-color var(--m-out) var(--ease),
+    color var(--m-out) var(--ease);
 }
 
 .segmented label.on {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 500;
+  box-shadow: 0 0 0 1px var(--border);
 }
 
 .segmented input {
@@ -284,34 +292,27 @@ h2 {
 
 .segmented label:has(input:focus-visible) {
   outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.icon.active {
-  color: var(--accent);
-  background: var(--accent-soft);
+  outline-offset: 2px;
 }
 
 .stats {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--t-small);
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .output {
   flex: 1;
   margin: 0;
-  padding: 10px;
-  font:
-    11.5px / 1.45 ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
+  padding: var(--s-3);
+  font: 12.5px / 1.55 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
+  box-shadow: var(--card-edge);
 }
 
 .shot {
@@ -321,19 +322,23 @@ h2 {
 .shot img {
   width: 100%;
   height: auto;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--border);
 }
 
 .shot figcaption {
-  font-size: 11px;
+  margin-top: var(--s-1);
+  font-size: var(--t-small);
   color: var(--muted);
 }
 
 .error {
   margin: 0;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-sm);
+  background: var(--danger-soft);
   color: var(--danger);
-  font-size: 12.5px;
+  font-size: var(--t-small);
 }
 
 .muted {
