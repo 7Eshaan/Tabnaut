@@ -31,6 +31,11 @@ The pictures are in [`media/`](../media) (`pnpm media` records them again).
 > • Text hidden in pages and instructions planted by websites are treated as data, not commands,
 >   and tested on every release.
 >
+> Save a task that went well as a workflow and run it again with one click. If the page hasn't
+> changed, it runs without calling the model; if it has, the model picks up from the step that
+> stopped working. On sites that offer tools to AI agents (WebMCP), Tabnaut can use them, with the
+> same checks.
+>
 > Bring your own model: Anthropic, OpenAI, Google, or any OpenAI-compatible server, including
 > local models in Ollama or LM Studio. Your key stays in your browser and goes only to that
 > provider. There is no Tabnaut server, no account and no analytics.

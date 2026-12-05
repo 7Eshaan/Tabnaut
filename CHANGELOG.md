@@ -6,6 +6,10 @@ All notable changes to Tabnaut. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-05
+
+Saved workflows and WebMCP site tools, for Chrome 148+ and Firefox 140+.
+
 ### Added
 
 - Saved workflows. After a task goes well, *Save as workflow* keeps its steps; *Run* from the
@@ -51,5 +55,6 @@ The first release, for Chrome 148+ and Firefox 140+.
   [EVALS.md](https://github.com/7Eshaan/Tabnaut/blob/main/EVALS.md).
 - A [privacy policy](https://github.com/7Eshaan/Tabnaut/blob/main/PRIVACY.md).
 
-[Unreleased]: https://github.com/7Eshaan/Tabnaut/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/7Eshaan/Tabnaut/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/7Eshaan/Tabnaut/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/7Eshaan/Tabnaut/releases/tag/v0.1.0

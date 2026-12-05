@@ -17,11 +17,12 @@
 </p>
 <p align="center"><sub>Comparing a product across three shops in three tabs. Recorded on Tabnaut's test pages, with the model's steps replayed from a script so the demo is repeatable (<code>pnpm media</code>).</sub></p>
 
-> **Status: v0.1.0, the first release.** Tabnaut carries out tasks across several tabs: it reads
-> pages, clicks, types, chooses options, scrolls, follows links, opens sites side by side, keeps
-> notes of what it finds, and returns results as a table you can copy or save. Every step shows as
-> it goes, risky steps wait for your OK (enforced in code), and the prompt-injection tests run on
-> every push. An evaluation suite measures how well real models do in both browsers; see the
+> **Status: v0.2.0.** Tabnaut carries out tasks across several tabs: it reads pages, clicks, types,
+> chooses options, scrolls, follows links, opens sites side by side, keeps notes of what it finds,
+> and returns results as a table you can copy or save. A task that went well can be saved as a
+> workflow and run again, without the model when the page hasn't changed, and pages that offer
+> tools to agents through WebMCP can be used directly. Every step shows as it goes, risky steps
+> wait for your OK (enforced in code), and the prompt-injection tests run on every push. An evaluation suite measures how well real models do in both browsers; see the
 > [results](#model-evaluation). Store listings are on their way; until then,
 > [install it from the release](#install).
 
@@ -457,7 +458,7 @@ few tasks as noise; the interval column shows how wide that noise is.
 ## Releasing
 
 1. Update the version in `package.json` and add its section to [CHANGELOG.md](CHANGELOG.md).
-2. Push a tag for it, for example `git tag v0.1.0 && git push origin v0.1.0`.
+2. Push a tag for it, for example `git tag v0.2.0 && git push origin v0.2.0`.
 
 The [release workflow](.github/workflows/release.yml) checks that the tag matches `package.json`,
 runs the lint, type and unit checks, builds both packages and the sources zip, and attaches them to
