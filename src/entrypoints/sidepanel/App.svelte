@@ -433,6 +433,8 @@ async function startRun({ history, task, tabId, startUrl = '', resume, workflow 
     runStatus = '';
     runUsage = '';
     announcement = replyAnnouncement(live);
+    // The answer, a result table and "Save as workflow" arrive last: show them.
+    void scrollToEnd();
     // The composer was disabled during the run, so focus fell to the page: bring it back.
     void tick().then(() => {
       if (!document.activeElement || document.activeElement === document.body) composer?.focus();

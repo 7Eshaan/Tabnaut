@@ -119,7 +119,7 @@ const test = base.extend<
     const context = await chromium.launchPersistentContext('', {
       channel: 'chromium',
       viewport: PAGE,
-      colorScheme: 'light',
+      colorScheme: 'dark',
       args: [
         `--disable-extensions-except=${extensionPath}`,
         `--load-extension=${extensionPath}`,

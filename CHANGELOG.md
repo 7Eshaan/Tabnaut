@@ -13,6 +13,11 @@ All notable changes to Tabnaut. The format follows
   composer box, quieter buttons, and hover and press motion that rests when the system asks for
   reduced motion. Light and dark follow the system. The on-page highlight uses the same blue.
 
+### Fixed
+
+- When a reply finishes, the panel scrolls to it, so a result table and *Save as workflow* are in
+  view instead of below the fold.
+
 ## [0.2.1] - 2026-12-05
 
 ### Fixed
