@@ -16,7 +16,7 @@ import type { ChatMessage } from '@/chat/types';
 import { isStopped, type RunControl, stopped } from './control';
 import { GUARD_WARNING, LoopGuard } from './guard';
 import { SYSTEM_PROMPT, TABS_NOTE, TAKEOVER_NOTE } from './prompt';
-import { pruneOldPages } from './prune';
+import { pruneOldPages, withCacheBreakpoints } from './prune';
 import { type AgentHost, agentTools, type HostResult, type ResultTable } from './tools';
 
 /** The most model calls one task may make. The user can say "continue" for more. */
@@ -185,6 +185,8 @@ export async function runAgent({
         );
   let steps = resume?.steps ?? 0;
   const startSteps = steps;
+  /** Anthropic caches only what's marked (see `withCacheBreakpoints`). */
+  const cached = typeof model === 'object' && model.provider.startsWith('anthropic');
   const guard = new LoopGuard();
   let finished: { summary: string; success: boolean; table?: ResultTable } | null = null;
   let stuck = false;
@@ -251,10 +253,10 @@ export async function runAgent({
     steps++;
     moved = false;
 
+    const sent = pruneOldPages(messages);
     const result = streamText({
       model,
-      system,
-      messages: pruneOldPages(messages),
+      ...(cached ? withCacheBreakpoints(system, sent) : { instructions: system, messages: sent }),
       tools,
       toolChoice: 'auto',
       // One action at a time: each one changes the page the next one sees.

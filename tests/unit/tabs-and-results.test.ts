@@ -5,15 +5,15 @@ import { normaliseTable } from '@/agent/tools';
 import { defuse, exportName, toCsv, toMarkdown, toTsv } from '@/chat/export';
 import { addUsage, builtInPrice, callCost, formatUsage, NO_USAGE, pricingFor } from '@/llm/pricing';
 
-const usage = (input: number, output: number, cacheRead = 0) =>
+const usage = (input: number, output: number, cacheRead = 0, cacheWrite = 0) =>
   ({
     inputTokens: input,
     outputTokens: output,
     totalTokens: input + output,
     inputTokenDetails: {
-      noCacheTokens: input - cacheRead,
+      noCacheTokens: input - cacheRead - cacheWrite,
       cacheReadTokens: cacheRead,
-      cacheWriteTokens: 0,
+      cacheWriteTokens: cacheWrite,
     },
     outputTokenDetails: { textTokens: output, reasoningTokens: 0 },
   }) as Parameters<typeof callCost>[0];
@@ -154,6 +154,19 @@ describe('cost meter', () => {
     expect(callCost(usage(200_000, 0), haiku)).toBeCloseTo(0.1);
   });
 
+  it('charges input written to the cache at the write rate (Anthropic counts it in inputTokens)', () => {
+    const sonnet = builtInPrice('claude-sonnet-5-5');
+    if (!sonnet) throw new Error('missing price');
+    // 1M input: 600k read (0.1), 300k written (2.5), 100k plain (2): 0.06 + 0.75 + 0.2.
+    expect(callCost(usage(1_000_000, 0, 600_000, 300_000), sonnet)).toBeCloseTo(1.01);
+    // A provider that doesn't charge for writes bills them as plain input.
+    expect(callCost(usage(1_000_000, 0, 0, 300_000), { input: 2, output: 10 })).toBeCloseTo(2);
+    // Over Haiku's long-prompt line, writes use the long write rate.
+    const haiku = builtInPrice('claude-haiku-5-5');
+    if (!haiku) throw new Error('missing price');
+    expect(callCost(usage(200_000, 0, 0, 200_000), haiku)).toBeCloseTo(0.125);
+  });
+
   it('adds calls up and formats the total', () => {
     const priced = pricingFor({ id: 'anthropic', model: 'claude-opus-5-5', baseURL: '' });
     let total = addUsage(NO_USAGE, usage(12_000, 300), priced);
@@ -165,5 +178,7 @@ describe('cost meter', () => {
     expect(formatUsage(addUsage(NO_USAGE, usage(1500, 20), { kind: 'local' }), true)).toBe(
       '1.5k tokens in · 20 out · free (local)',
     );
+    const cached = addUsage(NO_USAGE, usage(30_000, 400, 24_000), priced);
+    expect(formatUsage(cached)).toMatch(/^30k tokens in \(24k cached\) · 400 out · ~\$/);
   });
 });

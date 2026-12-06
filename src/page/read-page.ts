@@ -1,7 +1,8 @@
 /**
- * Reads pages for the panel: injects the perception script on demand, asks
- * every frame for its snapshot, and merges them. Keeps one ID map per tab so
- * element IDs stay stable between snapshots.
+ * Reads pages for the panel: asks every frame for its snapshot (injecting the
+ * perception script only where it isn't there yet), and merges them. Keeps one
+ * ID map per tab so element IDs stay stable between snapshots. Every call into
+ * a page goes through `call`, one `scripting.executeScript` each.
  */
 import { type FormattedSnapshot, formatSnapshot } from '@/perception/format';
 import {
@@ -15,11 +16,15 @@ import {
 import { truncateToTokens } from '@/perception/tokens';
 import type {
   ControlNode,
-  FrameSnapshot,
+  FrameState,
+  PageRequest,
   ReadableText,
   SnapNode,
   SnapshotOptions,
+  SnapshotReply,
 } from '@/perception/types';
+import { API_VERSION } from '@/perception/version';
+import type { ToolForm } from '@/perception/webmcp';
 
 const SCRIPT = '/perception.js';
 
@@ -63,7 +68,36 @@ export function toReadError(error: unknown): PageReadError {
 export interface PageRead {
   page: PageSnapshot;
   formatted: FormattedSnapshot;
+  /** The top document's key, and the forms it declares as WebMCP tools. */
+  top: { documentKey: string; toolForms: ToolForm[] };
 }
+
+/** A page call's answer: the script isn't there, the document changed, or a value. */
+type PageReply = { missing: true } | { stale: true } | { value: unknown };
+
+/** One frame's answer to `PageReader.call`. */
+export type Called<T> = { stale: true } | { stale?: false; value: T };
+
+/**
+ * Runs in the page (isolated world): one request, through the perception API.
+ * Must not use anything from outside. With `frame`, also keeps the "working"
+ * frame shown on the top document, so a new page gets it without another call.
+ */
+function pageCall(
+  version: number,
+  frame: FrameState | null,
+  key: string | null,
+  request: PageRequest,
+): PageReply | Promise<PageReply> {
+  const api = globalThis.__tabnaut;
+  if (!api || api.version !== version || typeof api.run !== 'function') return { missing: true };
+  if (frame && window === window.top) api.working(frame);
+  if (key !== null && api.documentKey !== key) return { stale: true };
+  return Promise.resolve(api.run(request)).then((value) => ({ value }));
+}
+
+const isMissing = (reply: unknown): boolean =>
+  typeof reply !== 'object' || reply === null || 'missing' in reply;
 
 export interface ReadText {
   readable: ReadableText;
@@ -87,6 +121,9 @@ export function* controlsOf(nodes: readonly SnapNode[]): Generator<ControlNode> 
 export class PageReader {
   #ids = new Map<number, IdMap>();
   #counter = new IdCounter();
+  /** The "working" frame each tab's page should show, and what it was last told. */
+  #frame = new Map<number, FrameState>();
+  #frameShown = new Map<number, FrameState>();
 
   #idsFor(tabId: number): IdMap {
     let ids = this.#ids.get(tabId);
@@ -122,8 +159,84 @@ export class PageReader {
   /** Drops state for a closed tab. */
   forget(tabId: number): void {
     this.#ids.delete(tabId);
+    this.#frame.delete(tabId);
+    this.#frameShown.delete(tabId);
   }
 
+  /**
+   * Runs `request` in the tab's frames: one round trip, plus one injection and
+   * a retry for frames that don't have the perception script yet (a new page,
+   * or an update of Tabnaut). With `key`, a frame whose document isn't the one
+   * the request was made for answers `stale`. Frames that answered nothing are
+   * left out.
+   */
+  async call<T>(
+    tabId: number,
+    frames: 'all' | number[],
+    request: PageRequest,
+    { key = null, inject = true }: { key?: string | null; inject?: boolean } = {},
+  ): Promise<Array<{ frameId: number; reply: Called<T> }>> {
+    const wanted = this.#frame.get(tabId);
+    const frame = request.op !== 'working' && wanted && wanted !== 'off' ? wanted : null;
+    type Target = { tabId: number; allFrames: true } | { tabId: number; frameIds: number[] };
+    const run = (target: Target) =>
+      browser.scripting.executeScript({
+        target,
+        func: pageCall,
+        args: [API_VERSION, frame, key, request],
+      });
+    let results: Array<{ frameId: number; result?: unknown }>;
+    try {
+      results = await run(
+        frames === 'all' ? { tabId, allFrames: true } : { tabId, frameIds: frames },
+      );
+      const missing = results
+        .filter((entry) => isMissing(entry.result))
+        .map((entry) => entry.frameId);
+      if (missing.length && inject) {
+        await this.inject(tabId, missing);
+        const again = await run({ tabId, frameIds: missing });
+        results = [...results.filter((entry) => !missing.includes(entry.frameId)), ...again];
+      }
+    } catch (error) {
+      throw toReadError(error);
+    }
+    const answered = results.filter((entry) => !isMissing(entry.result));
+    if (frame && answered.some((entry) => entry.frameId === 0)) this.#frameShown.set(tabId, frame);
+    return answered.map(({ frameId, result }) => {
+      const reply = result as { stale: true } | { value: T };
+      return { frameId, reply: 'stale' in reply ? { stale: true } : { value: reply.value } };
+    });
+  }
+
+  /** Runs `request` in one frame; null when that frame didn't answer. */
+  async callFrame<T>(
+    tabId: number,
+    frameId: number,
+    request: PageRequest,
+    options?: { key?: string | null; inject?: boolean },
+  ): Promise<Called<T> | null> {
+    const [first] = await this.call<T>(tabId, [frameId], request, options);
+    return first?.reply ?? null;
+  }
+
+  /**
+   * Shows the "Tabnaut is working" (or paused) frame on the tab's page, or
+   * hides it. Only calls the page when the state changed: every later call
+   * carries the state too, so a page the task moves to gets the frame as well.
+   */
+  async setFrame(tabId: number, state: FrameState): Promise<void> {
+    this.#frame.set(tabId, state);
+    if (this.#frameShown.get(tabId) === state) return;
+    try {
+      await this.call(tabId, [0], { op: 'working', state }, { inject: state !== 'off' });
+      this.#frameShown.set(tabId, state);
+    } catch {
+      // No access, or the page is gone.
+    }
+  }
+
+  /** Loads the perception script into frames (it installs itself once per document). */
   async inject(tabId: number, frames: boolean | number[]): Promise<void> {
     const target =
       typeof frames === 'boolean' ? { tabId, allFrames: frames } : { tabId, frameIds: frames };
@@ -134,43 +247,37 @@ export class PageReader {
     }
   }
 
-  /** A snapshot of the tab's controls and text, formatted to fit `budget` tokens. */
+  /**
+   * A snapshot of the tab's controls and text, formatted to fit `budget`
+   * tokens, with the top document's tool forms (in the same call).
+   */
   async snapshot(tabId: number, budget?: number, options: SnapshotOptions = {}): Promise<PageRead> {
-    await this.inject(tabId, true);
-    let results: Array<{ frameId: number; result?: FrameSnapshot | null }>;
-    try {
-      results = await browser.scripting.executeScript({
-        target: { tabId, allFrames: true },
-        func: (opts: SnapshotOptions) => globalThis.__tabnaut?.snapshot(opts) ?? null,
-        args: [options],
-      });
-    } catch (error) {
-      throw toReadError(error);
-    }
+    const results = await this.call<SnapshotReply>(tabId, 'all', {
+      op: 'snapshot',
+      options,
+      toolForms: true,
+    });
     const frames: FrameResult[] = [];
-    for (const { frameId, result } of results) {
-      if (result) frames.push({ frameId, snapshot: result });
+    let top: PageRead['top'] | undefined;
+    for (const { frameId, reply } of results) {
+      const snapshot = reply.stale ? null : reply.value.snapshot;
+      if (!snapshot) continue;
+      frames.push({ frameId, snapshot });
+      if (frameId === 0 && !reply.stale) {
+        top = { documentKey: snapshot.documentKey, toolForms: reply.value.toolForms ?? [] };
+      }
     }
-    if (!frames.some((frame) => frame.frameId === 0)) {
+    if (!top) {
       throw new PageReadError('no-access', 'Tabnaut couldn’t read the top of this page.');
     }
     const page = mergeFrames(frames, this.#idsFor(tabId));
-    return { page, formatted: formatSnapshot(page, budget) };
+    return { page, formatted: formatSnapshot(page, budget), top };
   }
 
   /** The page's main text (Readability), cut to about `budget` tokens. */
   async readText(tabId: number, budget = DEFAULT_TEXT_BUDGET): Promise<ReadText> {
-    await this.inject(tabId, false);
-    let readable: ReadableText | undefined;
-    try {
-      const [first] = await browser.scripting.executeScript({
-        target: { tabId },
-        func: () => globalThis.__tabnaut?.readable() ?? null,
-      });
-      readable = first?.result ?? undefined;
-    } catch (error) {
-      throw toReadError(error);
-    }
+    const reply = await this.callFrame<ReadableText | null>(tabId, 0, { op: 'readable' });
+    const readable = reply && !reply.stale ? reply.value : null;
     if (!readable) throw new PageReadError('unknown', 'The page returned no text.');
     const { text, cut } = truncateToTokens(readable.text, budget);
     const full = cut ? `${text}\n\n[The text continues; it was cut to save space.]` : text;

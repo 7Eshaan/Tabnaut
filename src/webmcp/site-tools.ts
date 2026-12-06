@@ -28,6 +28,18 @@ export interface SiteTool {
   params: SiteToolParam[];
   /** The site says the tool only reads (`readOnlyHint`). */
   readOnly: boolean;
+  /**
+   * The site says the tool has real-world effects that are hard to undo
+   * (`consequentialHint`). Always asks first, whatever else the site says.
+   */
+  consequential?: boolean;
+  /** The site says the result holds text from others, such as reviews (`untrustedContentHint`). */
+  untrustedResult?: boolean;
+  /**
+   * More than one part of the page offers a tool with this name (the page and
+   * a frame, say), so Tabnaut can't tell which would run: it won't use it.
+   */
+  ambiguous?: boolean;
   /** The parameters aren't listed (a schema without properties): any object is passed on. */
   open?: boolean;
   /** Declarative tools: the form submits itself once filled (`toolautosubmit`). */
@@ -105,10 +117,13 @@ function optionsOf(values: unknown): string[] | undefined {
 
 /**
  * A tool registered in script, as `getTools()` returned it (already copied
- * out of the page), or null when it isn't usable.
+ * out of the page), or null when it isn't usable. Tools from another origin
+ * (`foreign`, from a frame that exposes them) and tools the site marks as for
+ * developers (`debugging`) aren't offered.
  */
 export function imperativeTool(raw: unknown): SiteTool | null {
   if (!isRecord(raw) || typeof raw.name !== 'string' || !NAME.test(raw.name)) return null;
+  if (raw.foreign === true) return null;
   let schema = raw.inputSchema;
   if (typeof schema === 'string') {
     try {
@@ -148,6 +163,7 @@ export function imperativeTool(raw: unknown): SiteTool | null {
     }
   }
   const annotations = isRecord(raw.annotations) ? raw.annotations : {};
+  if (annotations.debugging === true) return null;
   const tool: SiteTool = {
     kind: 'imperative',
     name: raw.name,
@@ -155,6 +171,8 @@ export function imperativeTool(raw: unknown): SiteTool | null {
     params,
     readOnly: annotations.readOnlyHint === true,
   };
+  if (annotations.consequentialHint === true) tool.consequential = true;
+  if (annotations.untrustedContentHint === true) tool.untrustedResult = true;
   const title = squash(raw.title, SITE_TOOL_LIMITS.title);
   if (title) tool.title = title;
   if (open) tool.open = true;
@@ -210,18 +228,20 @@ export function declarativeTool(raw: RawToolForm): SiteTool | null {
 /**
  * Joins both kinds. A form's tool wins over a script tool of the same name: a browser may list
  * declared forms among the script tools too, and running it there would skip the form's checks.
+ * Two script tools with one name (the page's and a frame's, say) are listed once, as
+ * `ambiguous`: which one would run can't be told, so neither is used.
  */
 export function mergeSiteTools(declarative: SiteTool[], imperative: SiteTool[]): SiteTool[] {
   const names = new Set(declarative.map((tool) => tool.name));
-  const all = [...declarative, ...imperative.filter((tool) => !names.has(tool.name))];
-  const seen = new Set<string>();
-  return all
-    .filter((tool) => {
-      if (seen.has(tool.name)) return false;
-      seen.add(tool.name);
-      return true;
-    })
-    .slice(0, SITE_TOOL_LIMITS.tools);
+  const byName = new Map<string, SiteTool>();
+  for (const tool of declarative) if (!byName.has(tool.name)) byName.set(tool.name, tool);
+  for (const tool of imperative) {
+    if (names.has(tool.name)) continue;
+    const first = byName.get(tool.name);
+    if (first) byName.set(tool.name, { ...first, ambiguous: true });
+    else byName.set(tool.name, tool);
+  }
+  return [...byName.values()].slice(0, SITE_TOOL_LIMITS.tools);
 }
 
 export const SITE_TOOLS_HEADING =
@@ -233,7 +253,10 @@ export function formatSiteTools(tools: readonly SiteTool[]): string {
   const lines = [SITE_TOOLS_HEADING];
   for (const tool of tools) {
     const traits = [
-      tool.readOnly ? 'read-only' : null,
+      tool.ambiguous ? 'offered twice on this page, so it can’t be used' : null,
+      tool.readOnly && !tool.consequential ? 'read-only' : null,
+      tool.consequential ? 'the site says it has real-world effects' : null,
+      tool.untrustedResult ? 'its results include text from others' : null,
       tool.kind === 'declarative'
         ? tool.autoSubmit
           ? 'fills in and submits a form'

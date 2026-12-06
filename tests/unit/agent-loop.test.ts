@@ -126,6 +126,55 @@ describe('runAgent', () => {
     expect(model.doStreamCalls).toHaveLength(3);
   });
 
+  it('marks cache breakpoints for Anthropic: the system prompt and the message before the newest page', async () => {
+    const steps: ScriptedStep[] = [
+      { calls: [{ name: 'read_page', input: { mode: 'elements' } }] },
+      { calls: [{ name: 'click', input: { id: 1 } }] },
+      { calls: [{ name: 'done', input: { summary: 'Pressed Go.', success: true } }] },
+    ];
+    const cache = { anthropic: { cacheControl: { type: 'ephemeral' } } };
+    const marked = (prompt: Array<{ role: string; providerOptions?: unknown }>) =>
+      prompt.flatMap((message, index) =>
+        JSON.stringify(message.providerOptions ?? {}).includes('ephemeral')
+          ? [`${index}:${message.role}`]
+          : [],
+      );
+
+    const { host } = fakeHost();
+    const model = scriptedModel(steps, 'anthropic.messages');
+    await runAgent({
+      model,
+      history: [user('Press Go')],
+      host,
+      control: new RunControl(),
+      events: { onText: () => {} },
+    });
+    const [first, second, third] = model.doStreamCalls.map((call) => call.prompt);
+    expect(first?.[0]).toMatchObject({
+      role: 'system',
+      content: SYSTEM_PROMPT,
+      providerOptions: cache,
+    });
+    // No page yet: the last message (the user's) is marked.
+    expect(marked(first ?? [])).toEqual(['0:system', '1:user']);
+    // Step 2: the page came back in the tool result at 3, so the call before it (2) is marked.
+    expect(second?.[3]?.role).toBe('tool');
+    expect(marked(second ?? [])).toEqual(['0:system', '2:assistant']);
+    // Step 3: that page is pruned; the newest is the click's, at 5.
+    expect(marked(third ?? [])).toEqual(['0:system', '4:assistant']);
+
+    // Other providers get the plain system prompt and no markers.
+    const plain = scriptedModel(steps);
+    await runAgent({
+      model: plain,
+      history: [user('Press Go')],
+      host: fakeHost().host,
+      control: new RunControl(),
+      events: { onText: () => {} },
+    });
+    for (const call of plain.doStreamCalls) expect(marked(call.prompt)).toEqual([]);
+  });
+
   it('sends only the newest page content to the model', async () => {
     const { host } = fakeHost();
     const { model, promise } = run(

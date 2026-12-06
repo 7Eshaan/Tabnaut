@@ -147,6 +147,54 @@ export interface TargetPoint {
   covered?: string;
 }
 
+/** The state of the "Tabnaut is working" frame around the page. */
+export type FrameState = 'working' | 'paused' | 'off';
+
+/**
+ * One call into the page, from the panel. Each runs in a single
+ * `scripting.executeScript`, so a step needs as few round trips as possible.
+ */
+export type PageRequest =
+  | {
+      op: 'snapshot';
+      options?: SnapshotOptions;
+      /** Also list the forms declared as WebMCP tools (top frame only). */
+      toolForms?: boolean;
+    }
+  | { op: 'readable' }
+  | { op: 'toolForms' }
+  | { op: 'facts'; action: PageAction }
+  | {
+      op: 'act';
+      action: PageAction;
+      /** The `factsDigest` the safety check used; the action is refused if it no longer matches. */
+      expect: string | null;
+      /** Outlines the element with this label first, then waits `leadMs` before acting. */
+      highlight?: string;
+      leadMs?: number;
+    }
+  | {
+      /** For trusted input: highlight, find where to click, check, focus and start watching. */
+      op: 'prepare';
+      action: PageAction;
+      expect: string | null;
+      highlight?: string;
+      leadMs?: number;
+    }
+  | { op: 'settle' }
+  | { op: 'working'; state: FrameState };
+
+/** What `prepare` found: where to click, or why the step can't go ahead. */
+export type Prepared =
+  | { ready: true; point: TargetPoint | null }
+  | { ready: false; reason: 'gone' | 'covered' | 'changed' };
+
+/** What a snapshot call returns: the frame's snapshot and, for the top frame, its tool forms. */
+export interface SnapshotReply {
+  snapshot: FrameSnapshot | null;
+  toolForms?: ToolForm[];
+}
+
 /** The API the perception script installs in its isolated world. */
 /** The field an action types into. */
 export interface FieldFacts {
@@ -229,6 +277,8 @@ export interface PerceptionApi {
   working(state: 'working' | 'paused' | 'off'): void;
   /** Forms the page declares as WebMCP tools, with the IDs of their fields. */
   toolForms(): ToolForm[];
+  /** Runs one request from the panel (see `PageRequest`). */
+  run(request: PageRequest): unknown;
 }
 
 declare global {

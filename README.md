@@ -117,9 +117,11 @@ In LM Studio, turn on CORS in the server settings, and give the model a context 
 16k tokens when loading it.
 
 **Cost meter.** The panel counts the tokens each task uses and, when it knows the model's price,
-estimates the cost (*12k tokens in · 400 out · ~$0.05*). Prices for current Anthropic and OpenAI
-models are built in, local servers count as free, and you can enter any model's price under
-**Price** in Settings. It's an estimate: providers bill by their own counts.
+estimates the cost (*12k tokens in (8k cached) · 400 out · ~$0.05*). Prices for current Anthropic
+and OpenAI models are built in, local servers count as free, and you can enter any model's price
+under **Price** in Settings. It's an estimate: providers bill by their own counts. With Claude,
+Tabnaut asks Anthropic to cache the system prompt, the tools and the earlier steps, so later steps
+read most of their input from the cache at a fraction of the price.
 
 ### Read a page
 
@@ -230,15 +232,21 @@ When a page offers tools, Tabnaut lists them in the page content and the model c
   untrusted, length-capped, and inside the page-content block.
 - A tool the site marks read-only (`readOnlyHint`) runs without asking. Any other tool, or one whose
   name sounds risky (*delete*, *pay*, *send*…) whatever its hint says, asks first, showing the
-  arguments.
+  arguments. So does a tool the site says has real-world effects (`consequentialHint`), even if
+  it's also marked read-only.
+- A tool whose results include text from others (`untrustedContentHint`) is labelled so. Tools for
+  the site's developers (`debugging`) aren't offered. Two tools with the same name on one page
+  aren't used, and neither are tools a frame from another site passes on to the page.
 - Arguments carrying information from another site need your OK, as elsewhere. Values for
   password, payment or one-time-code parameters, and card numbers anywhere, are refused.
 - A form declared as a tool is filled in field by field with Tabnaut's normal actions, so it gets
   the same checks as any form, and its submission asks first. If the site doesn't ask for it to be
   submitted automatically (`toolautosubmit`), Tabnaut leaves that to you.
 - Script tools run through the standard API in the page (`getTools()` and `executeTool()`), so they
-  work with Chrome's built-in support and with polyfills. The tests use a polyfill; Chrome's own
-  implementation is still behind an origin trial and hasn't been tested.
+  work with Chrome's built-in support and with polyfills. That includes Chrome 149 to 154, which
+  take a tool's input as text, and Chrome 160, which lists tools as objects that can't be copied.
+  **Stop** cancels a tool that's still running. The tests use polyfills shaped like each version;
+  Chrome's own implementation is still behind an origin trial and hasn't been tested.
 
 ### Keyboard
 
@@ -325,19 +333,21 @@ The e2e suite runs 22 scripted tasks through the whole extension: the panel, the
 tools, and the page. The model is the mock server playing a fixed script, which fills in element
 IDs from the page content it's sent, so these tests measure the browser side (reading, acting,
 checking, controls), not a model's judgment. Each run writes
-`test-results/agent-tasks-<browser>.md` with the success rate.
+`test-results/agent-tasks-<browser>.md` with the success rate. The Chromium report also counts the
+scripts Tabnaut runs in pages: 4.4 per step across the tasks.
 
 | Browser | Tasks passed |
 |---|---|
-| Chromium | 21/21 (100%) |
-| Firefox | 21/21 (100%) |
+| Chromium | 23/23 (100%) |
+| Firefox | 23/23 (100%) |
 
 The tasks cover React and Vue forms, a custom combobox, a closed shadow root, a cross-origin
 iframe, refusing a card-number field, search with Enter then a page load, going back, finding an
 item far down a long page, waiting for late content, keyboard input and a rich-text editor, a
 button covered by a cookie banner, a modal dialog, asking the user, asking for access to a new
-site, three uses of a page's WebMCP site tools (a read-only search, a booking that asks first,
-and a form declared as a tool), an element ID remembered from another tab (refused, with where it
+site, five uses of a page's WebMCP site tools (a read-only search, a booking that asks first,
+a form declared as a tool, a search on Chrome 149–154's API, and on Chrome 160's API a tool the
+site says has real-world effects, which asks), an element ID remembered from another tab (refused, with where it
 is), two clicks sent in one reply where the first opens a dialog (the second is skipped), and
 comparing a product on three stores (three origins) in three tabs. In that one, every
 value in the notes is read from the page in its tab and every cell of the final table from the

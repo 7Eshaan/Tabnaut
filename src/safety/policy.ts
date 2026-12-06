@@ -251,6 +251,8 @@ export interface SiteToolFacts {
   description: string;
   /** The site says the tool only reads. */
   readOnly: boolean;
+  /** The site says it has real-world effects (`consequentialHint`): it always asks. */
+  consequential?: boolean;
 }
 
 /**
@@ -272,6 +274,16 @@ export function assessSiteTool(
     : [];
   const details = [`Tool: ${tool.name}`, ...args, ...about];
   if (named) return { decision: 'confirm', ...named, details };
+  // The stricter of the site's hints wins.
+  if (tool.consequential) {
+    return {
+      decision: 'confirm',
+      kind: 'submit',
+      reason:
+        'The site says this action has real-world effects that may be hard to undo, such as a booking or a payment.',
+      details,
+    };
+  }
   if (!tool.readOnly) {
     return {
       decision: 'confirm',

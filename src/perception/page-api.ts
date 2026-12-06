@@ -11,11 +11,13 @@ import { actionFacts } from './facts';
 import { LabelOverlay } from './overlay';
 import { readable } from './readable';
 import { ElementRegistry } from './registry';
-import type { PageAction, PerceptionApi } from './types';
+import type { PageAction, PageRequest, PerceptionApi, Prepared, SnapshotReply } from './types';
+import { API_VERSION } from './version';
 import { toolForms } from './webmcp';
 
-/** Bump when the API changes, so a reloaded extension replaces an old copy. */
-export const API_VERSION = 6;
+export { API_VERSION };
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The answer when the page changed between the safety check and the action. */
 const CHANGED = {
@@ -63,7 +65,7 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
     return now !== null && factsDigest(now) === expect;
   };
 
-  return {
+  const api: PerceptionApi = {
     version: API_VERSION,
     documentKey,
     snapshot(options = {}) {
@@ -123,7 +125,66 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
     },
     working: (state) => agentOverlay.setWorking(state),
     toolForms: () => toolForms(doc, registry),
+    run: (request) => run(request),
   };
+
+  /** Outlines the element the step is about, then gives the user a moment to see it. */
+  const lead = async (id: number | undefined, label?: string, ms = 0) => {
+    if (id === undefined || !label) return;
+    api.highlight(id, label);
+    if (ms > 0) await sleep(ms);
+  };
+
+  async function prepare(
+    action: PageAction,
+    expect: string | null,
+    label?: string,
+    ms?: number,
+  ): Promise<Prepared> {
+    await lead(action.id, label, ms);
+    let point = null;
+    if (action.id !== undefined) {
+      point = api.point(action.id);
+      if (!point) return { ready: false, reason: 'gone' };
+      // Something covers the element: a real click would land on that instead.
+      if (point.covered && action.type === 'click') return { ready: false, reason: 'covered' };
+    }
+    // Checked, then watched from here, in the same turn as the input that follows.
+    if (expect !== null && !verify(action, expect)) return { ready: false, reason: 'changed' };
+    if (action.type === 'press_key' && action.id !== undefined) api.focus(action.id);
+    api.observe(action.id);
+    return { ready: true, point };
+  }
+
+  function run(request: PageRequest): unknown {
+    switch (request.op) {
+      case 'snapshot': {
+        const reply: SnapshotReply = { snapshot: api.snapshot(request.options) };
+        const win = doc.defaultView;
+        if (request.toolForms && win && win === win.top) reply.toolForms = api.toolForms();
+        return reply;
+      }
+      case 'readable':
+        return api.readable();
+      case 'toolForms':
+        return { documentKey, forms: api.toolForms() };
+      case 'facts':
+        return api.facts(request.action);
+      case 'act':
+        return lead(request.action.id, request.highlight, request.leadMs).then(() =>
+          api.act(request.action, request.expect),
+        );
+      case 'prepare':
+        return prepare(request.action, request.expect, request.highlight, request.leadMs);
+      case 'settle':
+        return api.settle();
+      case 'working':
+        api.working(request.state);
+        return true;
+    }
+  }
+
+  return api;
 }
 
 /** Installs the API once per document; returns true if it was already there. */

@@ -111,9 +111,10 @@ export interface ScriptedStep {
  * A mock streaming model that plays one scripted step per call, then answers
  * "All done." once the script runs out. `doStreamCalls` records each prompt.
  */
-export function scriptedModel(steps: ScriptedStep[]) {
+export function scriptedModel(steps: ScriptedStep[], provider = 'mock-provider') {
   let call = 0;
   return new MockLanguageModelV4({
+    provider,
     // biome-ignore lint/suspicious/noExplicitAny: test double for the provider stream protocol
     doStream: async (): Promise<any> => {
       const step = steps[call] ?? { text: 'All done.' };

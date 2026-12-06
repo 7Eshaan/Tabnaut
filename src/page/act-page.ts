@@ -4,8 +4,14 @@
  * action makes the tab load a new page.
  */
 import { parseKeyChord } from '@/perception/keys';
-import type { ActionFacts, ActionResult, PageAction, TargetPoint } from '@/perception/types';
-import { type PageReader, toReadError } from './read-page';
+import type {
+  ActionFacts,
+  ActionResult,
+  FrameState,
+  PageAction,
+  Prepared,
+} from '@/perception/types';
+import { type Called, type PageReader, toReadError } from './read-page';
 import type { TrustedInput } from './trusted-input';
 
 export interface ActOutcome extends ActionResult {
@@ -22,8 +28,6 @@ const ACTION_TIMEOUT_MS = 30_000;
 const UNLOAD_GRACE_MS = 300;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-type Called<T> = { stale: true } | { stale?: false; value: T };
 
 const VERBS: Record<PageAction['type'], string> = {
   click: 'click',
@@ -100,8 +104,9 @@ export class PageActor {
     const frameId = ref?.frameId ?? 0;
     const local: PageAction = ref ? { ...action, id: ref.localId } : action;
     const documentKey = ref?.documentKey ?? null;
+    // The page outlines the element and waits a moment before acting, in the same call.
+    const lead = ref ? { highlight: VERBS[action.type], leadMs: HIGHLIGHT_LEAD_MS } : {};
 
-    await this.#reader.inject(tabId, [frameId]);
     const urlBefore = (await browser.tabs.get(tabId)).url;
     const navigation = watchNavigation(tabId);
     /** Whether the tab started loading a new page (the event can lag the unload a little). */
@@ -115,18 +120,14 @@ export class PageActor {
       return false;
     };
     try {
-      if (ref) {
-        await this.highlight(tabId, frameId, documentKey, ref.localId, VERBS[action.type]);
-        await sleep(HIGHLIGHT_LEAD_MS);
-      }
       const trusted = this.#trusted();
       const useTrusted =
         trusted !== null &&
         frameId === 0 &&
         (action.type === 'click' || (action.type === 'press_key' && parseKeyChord(action.key)));
       const running = useTrusted
-        ? this.#actTrusted(tabId, documentKey, local, trusted, expect ?? null)
-        : this.#exec(tabId, frameId, documentKey, local, expect ?? null);
+        ? this.#actTrusted(tabId, documentKey, local, trusted, expect ?? null, lead)
+        : this.#exec(tabId, frameId, documentKey, local, expect ?? null, lead);
       // Answered after the race is decided, or failed because the page went away.
       running.catch(() => {});
       // Firefox never answers a call whose page unloads mid-way, so race the
@@ -156,8 +157,8 @@ export class PageActor {
         };
       }
       const result = called.value;
-      // A form submission or link may start loading just after the action.
-      await sleep(80);
+      // The page waited for things to settle before answering, so a form
+      // submission or link the action set off has started loading by now.
       const tab = await browser.tabs.get(tabId);
       if (navigation.started || tab.status === 'loading') {
         await waitForLoad(tabId);
@@ -191,126 +192,83 @@ export class PageActor {
     const frameId = ref?.frameId ?? 0;
     const local: PageAction = ref ? { ...action, id: ref.localId } : action;
     try {
-      await this.#reader.inject(tabId, [frameId]);
-      const [first] = await browser.scripting.executeScript({
-        target: { tabId, frameIds: [frameId] },
-        func: (key: string | null, act: PageAction) => {
-          const api = globalThis.__tabnaut;
-          if (!api || (key !== null && api.documentKey !== key)) return null;
-          return api.facts(act);
-        },
-        args: [ref?.documentKey ?? null, local],
-      });
-      return (first?.result as ActionFacts | null | undefined) ?? null;
+      const reply = await this.#reader.callFrame<ActionFacts | null>(
+        tabId,
+        frameId,
+        { op: 'facts', action: local },
+        { key: ref?.documentKey ?? null },
+      );
+      return reply && !reply.stale ? reply.value : null;
     } catch {
       return null;
     }
   }
 
+  /** Runs the action in its frame (highlighting it first, with `lead`). */
   async #exec(
     tabId: number,
     frameId: number,
     documentKey: string | null,
     action: PageAction,
     expect: string | null,
+    lead: { highlight?: string; leadMs?: number } = {},
   ): Promise<Called<ActionResult>> {
-    const [first] = await browser.scripting.executeScript({
-      target: { tabId, frameIds: [frameId] },
-      func: async (key: string | null, act: PageAction, digest: string | null) => {
-        const api = globalThis.__tabnaut;
-        if (!api || (key !== null && api.documentKey !== key)) return { stale: true as const };
-        return { stale: false as const, value: await api.act(act, digest) };
-      },
-      args: [documentKey, action, expect],
-    });
-    const result = first?.result as Called<ActionResult> | undefined;
-    if (!result) throw new Error('The page did not answer.');
-    return result;
+    const reply = await this.#reader.callFrame<ActionResult>(
+      tabId,
+      frameId,
+      { op: 'act', action, expect, ...lead },
+      { key: documentKey },
+    );
+    if (!reply) throw new Error('The page did not answer.');
+    return reply;
   }
 
+  /**
+   * Trusted input (Chrome's debugger): one call highlights the element, finds
+   * where to click, checks the step still matches what was approved and starts
+   * watching; then the real input; then one call to see what changed.
+   */
   async #actTrusted(
     tabId: number,
     documentKey: string | null,
     action: PageAction,
     trusted: TrustedInput,
     expect: string | null,
+    lead: { highlight?: string; leadMs?: number },
   ): Promise<Called<ActionResult>> {
-    let point: TargetPoint | null = null;
-    if (action.id !== undefined) {
-      const [first] = await browser.scripting.executeScript({
-        target: { tabId, frameIds: [0] },
-        func: (key: string | null, id: number) => {
-          const api = globalThis.__tabnaut;
-          if (!api || (key !== null && api.documentKey !== key)) return { stale: true as const };
-          return { stale: false as const, value: api.point(id) };
-        },
-        args: [documentKey, action.id],
-      });
-      const called = first?.result as Called<TargetPoint | null> | undefined;
-      if (!called || called.stale) return { stale: true };
-      point = called.value;
-      if (!point) {
-        return {
-          value: {
-            ok: false,
-            changed: false,
-            message: `Element [${action.id}] is no longer on the page. Read the page again.`,
-          },
-        };
-      }
+    const prepared = await this.#reader.callFrame<Prepared>(
+      tabId,
+      0,
+      { op: 'prepare', action, expect, ...lead },
+      { key: documentKey },
+    );
+    if (!prepared) throw new Error('The page did not answer.');
+    if (prepared.stale) return { stale: true };
+    const ready = prepared.value;
+    if (!ready.ready) {
       // Something covers the element: a real click would land on that instead.
-      if (point.covered && action.type === 'click') {
-        return this.#exec(tabId, 0, documentKey, action, expect);
-      }
-    }
-
-    // Check the step still matches what was approved, then start watching, in one call.
-    const [observed] = await browser.scripting.executeScript({
-      target: { tabId, frameIds: [0] },
-      func: (act: PageAction, digest: string | null) => {
-        const api = globalThis.__tabnaut;
-        if (!api) return false;
-        if (digest !== null && !api.verify(act, digest)) return 'changed' as const;
-        api.observe(act.id);
-        return true;
-      },
-      args: [action, expect],
-    });
-    if (observed?.result === 'changed') {
-      return {
-        value: {
-          ok: false,
-          changed: false,
-          message:
-            'The page changed after this step was checked, so it didn’t run. Read the page again before trying it.',
-        },
-      };
+      if (ready.reason === 'covered') return this.#exec(tabId, 0, documentKey, action, expect);
+      const message =
+        ready.reason === 'gone'
+          ? `Element [${action.id}] is no longer on the page. Read the page again.`
+          : 'The page changed after this step was checked, so it didn’t run. Read the page again before trying it.';
+      return { value: { ok: false, changed: false, message } };
     }
     let done: string;
-    if (action.type === 'click' && point) {
-      await trusted.click(tabId, point.x, point.y);
+    if (action.type === 'click' && ready.point) {
+      await trusted.click(tabId, ready.point.x, ready.point.y);
       done = 'Clicked it (trusted input).';
     } else if (action.type === 'press_key') {
       const chord = parseKeyChord(action.key);
       if (!chord)
         return { value: { ok: false, changed: false, message: `Unknown key "${action.key}".` } };
-      if (action.id !== undefined) {
-        await browser.scripting.executeScript({
-          target: { tabId, frameIds: [0] },
-          func: (id: number) => globalThis.__tabnaut?.focus(id),
-          args: [action.id],
-        });
-      }
       await trusted.key(tabId, chord);
       done = `Pressed ${action.key} (trusted input).`;
     } else {
       return this.#exec(tabId, 0, documentKey, action, expect);
     }
-    const [settled] = await browser.scripting.executeScript({
-      target: { tabId, frameIds: [0] },
-      func: () => globalThis.__tabnaut?.settle() ?? null,
-    });
-    const after = settled?.result as ActionResult | null | undefined;
+    const settled = await this.#reader.callFrame<ActionResult | null>(tabId, 0, { op: 'settle' });
+    const after = settled && !settled.stale ? settled.value : null;
     const message = [done, after?.message].filter(Boolean).join(' ');
     return {
       value: {
@@ -322,39 +280,9 @@ export class PageActor {
     };
   }
 
-  async highlight(
-    tabId: number,
-    frameId: number,
-    documentKey: string | null,
-    localId: number,
-    label: string,
-  ): Promise<void> {
-    try {
-      await browser.scripting.executeScript({
-        target: { tabId, frameIds: [frameId] },
-        func: (key: string | null, id: number, text: string) => {
-          const api = globalThis.__tabnaut;
-          if (api && (key === null || api.documentKey === key)) api.highlight(id, text);
-        },
-        args: [documentKey, localId, label],
-      });
-    } catch {
-      // Highlighting is a courtesy; never fail an action over it.
-    }
-  }
-
   /** Shows (or hides) the "Tabnaut is working" frame on the tab's page. */
-  async working(tabId: number, state: 'working' | 'paused' | 'off'): Promise<void> {
-    try {
-      if (state !== 'off') await this.#reader.inject(tabId, [0]);
-      await browser.scripting.executeScript({
-        target: { tabId, frameIds: [0] },
-        func: (value: 'working' | 'paused' | 'off') => globalThis.__tabnaut?.working(value),
-        args: [state],
-      });
-    } catch {
-      // No access, or the page is gone.
-    }
+  async working(tabId: number, state: FrameState): Promise<void> {
+    await this.#reader.setFrame(tabId, state);
   }
 
   /** Opens `url` in the tab and waits for it to load. */

@@ -99,7 +99,10 @@ The layers that matter most live in code, outside the model's reach.
   cut to one short line.
 - **Site tools (WebMCP) are page content too.** A tool's name must be a plain identifier (letters,
   digits, `_ . -`, so it can't break the listing), and its description, parameter descriptions and
-  result are capped and kept inside the page-content block.
+  result are capped and kept inside the page-content block. Two tools with one name on a page are
+  refused (which one would run can't be told), tools a frame from another site passes on to the
+  page aren't offered (the access, checks and provenance are all for the tab's site), and nor are
+  tools the site marks for its developers.
 
 ### 3. Risky steps need your go-ahead, enforced in code
 
@@ -119,6 +122,7 @@ of field it types into), then applies a fixed policy:
 | Typing text, or opening an address, with data that came from a different site | Asks you, showing the data and both sites |
 | Opening a new tab | The same checks as opening an address in the current tab |
 | Using a site's own script tool (WebMCP) that it marks read-only | Goes ahead (the hint only covers that site's own tool) |
+| Using a site tool the site says has real-world effects (`consequentialHint`), even one also marked read-only | Asks you |
 | Using any other site tool, or one whose name sounds risky whatever its hint | Asks you, showing the tool, its arguments and the site's description |
 | A site tool argument for a password, payment or one-time-code parameter, or a card number anywhere | Refused, always |
 | Filling in a form the site declares as a tool | Field by field, with the same checks as any form; submitting asks you |

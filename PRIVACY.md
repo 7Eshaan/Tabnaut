@@ -25,7 +25,10 @@ it.
 The model provider is the company or server you pick in Settings: for example Anthropic, OpenAI,
 Google, or a server you run yourself (such as Ollama or LM Studio). What it does with your data is
 governed by **its** privacy policy and terms, not this one. If you use a model on your own
-computer, nothing Tabnaut handles leaves it.
+computer, nothing Tabnaut handles leaves it. With Anthropic, Tabnaut asks it to cache the start of
+each request (the instructions and the task's earlier steps) so that later steps cost less;
+Anthropic keeps that cache for about five minutes. OpenAI and some other providers cache on their
+own.
 
 Tabnaut checks every model request goes only to the address you configured, and refuses
 redirects. All connections to hosted providers use HTTPS.

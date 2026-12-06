@@ -226,3 +226,56 @@ describe('helpers', () => {
     expect(fullTarget('[7] textbox')).toBe('textbox');
   });
 });
+
+describe('hints and names from current Chrome', () => {
+  const tool = (raw: Record<string, unknown>) => imperativeTool({ name: 'cancel_booking', ...raw });
+
+  it('keeps the consequential and untrusted-content hints', () => {
+    const cancel = tool({
+      annotations: { readOnlyHint: true, consequentialHint: true, untrustedContentHint: true },
+    }) as SiteTool;
+    expect(cancel).toMatchObject({ readOnly: true, consequential: true, untrustedResult: true });
+    const listing = formatSiteTools([cancel]);
+    expect(listing).toContain('the site says it has real-world effects');
+    expect(listing).toContain('its results include text from others');
+    // The stricter hint wins, in the listing too.
+    expect(listing).not.toContain('read-only');
+  });
+
+  it('leaves out tools for developers and tools from another origin', () => {
+    expect(tool({ annotations: { debugging: true } })).toBeNull();
+    expect(tool({ foreign: true })).toBeNull();
+    expect(tool({ foreign: false })).not.toBeNull();
+  });
+
+  it('asks before a consequential tool, even one the site also calls read-only', () => {
+    // A name that says nothing risky: the hint alone makes it ask.
+    const hold = tool({
+      name: 'hold_seats',
+      annotations: { readOnlyHint: true, consequentialHint: true },
+    }) as SiteTool;
+    expect(assessSiteTool(hold, [], { approval: 'risky' })).toMatchObject({
+      decision: 'confirm',
+      kind: 'submit',
+      reason: expect.stringContaining('real-world effects'),
+    });
+  });
+
+  it('lists two script tools with one name once, as one that can’t be used', () => {
+    const a = imperativeTool({ name: 'lookup', description: 'The page’s' }) as SiteTool;
+    const b = imperativeTool({ name: 'lookup', description: 'A frame’s' }) as SiteTool;
+    const merged = mergeSiteTools([], [a, b]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({ name: 'lookup', ambiguous: true });
+    expect(formatSiteTools(merged)).toContain('offered twice on this page');
+    // A form's tool still wins over a script tool of its name, without making it ambiguous.
+    const form = declarativeTool({
+      name: 'lookup',
+      description: 'A form',
+      autoSubmit: false,
+      params: [],
+    }) as SiteTool;
+    expect(mergeSiteTools([form], [a])[0]).toMatchObject({ kind: 'declarative' });
+    expect(mergeSiteTools([form], [a])[0]?.ambiguous).toBeUndefined();
+  });
+});

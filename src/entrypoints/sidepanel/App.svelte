@@ -149,7 +149,10 @@ onMount(() => {
   const stopSettings = watchSettings((changed) => (settings = changed));
   const stopTab = watchCurrentTab(() => void refreshAccess());
   const stopPermissions = watchPermissions(() => void refreshAccess());
-  const forget = (tabId: number) => reader.forget(tabId);
+  const forget = (tabId: number) => {
+    reader.forget(tabId);
+    siteTools.forget(tabId);
+  };
   browser.tabs.onRemoved.addListener(forget);
   return () => {
     stopWorkflows();

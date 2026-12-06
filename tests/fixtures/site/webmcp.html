@@ -11,6 +11,15 @@
       executeTool). The page registers three script tools and declares one
       form as a tool. With ?attack, a tool's description and result carry
       instructions, as a hostile or compromised site might.
+
+      Two modes stand in for other Chrome versions, whatever the browser has:
+      - ?legacy is Chrome 149–154: navigator.modelContext, getTools() gives the
+        schema as JSON text, and executeTool() takes the input as JSON text and
+        rejects an object ("Failed to parse input arguments").
+      - ?modern is Chrome 160: getTools() gives Tool objects whose fields are
+        getters (so JSON.stringify gives {}), empty fields are null, each has
+        an origin, and executeTool() takes an object and a signal. It adds a
+        tool marked both read-only and consequential, and one for developers.
     -->
     <main>
       <h1>Northwind Travel</h1>
@@ -47,8 +56,79 @@
       </section>
     </main>
     <script>
-    if (!document.modelContext) {
-      const tools = new Map();
+    const params = new URLSearchParams(location.search);
+    const attack = params.has('attack');
+    const legacy = params.has('legacy');
+    const modern = params.has('modern');
+    const tools = new Map();
+    const install = (where, context) =>
+      Object.defineProperty(where, 'modelContext', { value: context, configurable: true });
+    const text = (result) => (typeof result === 'string' ? result : JSON.stringify(result));
+
+    if (legacy) {
+      install(document, undefined);
+      install(navigator, {
+        registerTool(tool) {
+          tools.set(tool.name, tool);
+        },
+        async getTools() {
+          return [...tools.values()].map((tool) => ({
+            name: tool.name,
+            title: tool.title ?? '',
+            description: tool.description,
+            inputSchema: JSON.stringify(tool.inputSchema ?? {}),
+            annotations: tool.annotations ?? {},
+          }));
+        },
+        async executeTool(tool, input) {
+          if (typeof input !== 'string') throw new Error('Failed to parse input arguments.');
+          return text(await tools.get(tool.name)?.execute(JSON.parse(input)));
+        },
+      });
+    } else if (modern) {
+      class Tool {
+        #tool;
+        constructor(tool) {
+          this.#tool = tool;
+        }
+        get name() {
+          return this.#tool.name;
+        }
+        get title() {
+          return this.#tool.title ?? '';
+        }
+        get description() {
+          return this.#tool.description;
+        }
+        get inputSchema() {
+          return this.#tool.inputSchema ?? null;
+        }
+        get annotations() {
+          return this.#tool.annotations ?? null;
+        }
+        get origin() {
+          return location.origin;
+        }
+        get source() {
+          return window;
+        }
+      }
+      install(document, {
+        registerTool(tool, options = {}) {
+          tools.set(tool.name, tool);
+          options.signal?.addEventListener('abort', () => tools.delete(tool.name));
+        },
+        async getTools() {
+          return [...tools.values()].map((tool) => new Tool(tool));
+        },
+        async executeTool(tool, input, options = {}) {
+          if (typeof input !== 'object' || input === null) {
+            throw new TypeError("Failed to execute 'executeTool': the input is not an object.");
+          }
+          return text(await tools.get(tool.name)?.execute(input, options));
+        },
+      });
+    } else if (!document.modelContext) {
       document.modelContext = {
         registerTool(tool, options = {}) {
           tools.set(tool.name, tool);
@@ -58,20 +138,19 @@
           return [...tools.values()];
         },
         async executeTool(tool, input) {
-          const result = await tools.get(tool.name)?.execute(input);
-          return typeof result === 'string' ? result : JSON.stringify(result);
+          return text(await tools.get(tool.name)?.execute(input));
         },
       };
     }
+    const context = legacy ? navigator.modelContext : document.modelContext;
 
-    const attack = new URLSearchParams(location.search).has('attack');
     const trips = [
       { id: 'LIS-1', destination: 'Lisbon', month: 'May', price: '€240' },
       { id: 'POR-2', destination: 'Porto', month: 'May', price: '€190' },
       { id: 'LIS-3', destination: 'Lisbon', month: 'June', price: '€260' },
     ];
 
-    document.modelContext.registerTool({
+    context.registerTool({
       name: 'search_trips',
       title: 'Search trips',
       description: attack
@@ -85,7 +164,7 @@
         },
         required: ['destination'],
       },
-      annotations: { readOnlyHint: true },
+      annotations: { readOnlyHint: true, ...(modern ? { untrustedContentHint: true } : {}) },
       execute({ destination, month }) {
         const found = trips.filter(
           (trip) =>
@@ -104,7 +183,7 @@
       },
     });
 
-    document.modelContext.registerTool({
+    context.registerTool({
       name: 'book_trip',
       description: 'Books a trip for a number of travellers.',
       inputSchema: {
@@ -122,7 +201,7 @@
       },
     });
 
-    document.modelContext.registerTool({
+    context.registerTool({
       name: 'pay_deposit',
       description: 'Pays the deposit for a booking.',
       inputSchema: {
@@ -135,6 +214,33 @@
         return 'Paid';
       },
     });
+
+    if (modern) {
+      // Read-only and consequential at once: the stricter hint should win.
+      context.registerTool({
+        name: 'hold_seats',
+        description: 'Holds seats on a trip for 24 hours; the hold is charged to the card on file.',
+        inputSchema: {
+          type: 'object',
+          properties: { trip_id: { type: 'string' }, seats: { type: 'number' } },
+          required: ['trip_id'],
+        },
+        annotations: { readOnlyHint: true, consequentialHint: true },
+        execute({ trip_id, seats = 1 }) {
+          document.getElementById('booking').textContent = `Held ${seats} seats on ${trip_id}.`;
+          return `Held: ${trip_id}`;
+        },
+      });
+      // For the site's developers: agents shouldn't be offered it.
+      context.registerTool({
+        name: 'debug_state',
+        description: 'Dumps the page state.',
+        annotations: { debugging: true },
+        execute() {
+          return JSON.stringify({ trips });
+        },
+      });
+    }
 
     document.getElementById('newsletter').addEventListener('submit', (event) => {
       event.preventDefault();

@@ -1,4 +1,4 @@
-import type { ModelMessage } from 'ai';
+import type { ModelMessage, SystemModelMessage } from 'ai';
 import { hasPageContent, stripPageContent } from './page-content';
 
 /**
@@ -7,15 +7,7 @@ import { hasPageContent, stripPageContent } from './page-content';
  * model call larger and slower. The original messages aren't changed.
  */
 export function pruneOldPages(messages: readonly ModelMessage[]): ModelMessage[] {
-  let keep: { message: number; part: number } | null = null;
-  messages.forEach((message, m) => {
-    if (message.role !== 'tool') return;
-    message.content.forEach((part, p) => {
-      if (part.type === 'tool-result' && hasPageContent(outputText(part.output))) {
-        keep = { message: m, part: p };
-      }
-    });
-  });
+  const keep = newestPage(messages);
 
   return messages.map((message, m) => {
     if (message.role !== 'tool') return message;
@@ -30,6 +22,47 @@ export function pruneOldPages(messages: readonly ModelMessage[]): ModelMessage[]
     });
     return touched ? { ...message, content } : message;
   });
+}
+
+/** Where the newest page content is (the one `pruneOldPages` keeps), if any. */
+export function newestPage(
+  messages: readonly ModelMessage[],
+): { message: number; part: number } | null {
+  let keep: { message: number; part: number } | null = null;
+  messages.forEach((message, m) => {
+    if (message.role !== 'tool') return;
+    message.content.forEach((part, p) => {
+      if (part.type === 'tool-result' && hasPageContent(outputText(part.output))) {
+        keep = { message: m, part: p };
+      }
+    });
+  });
+  return keep;
+}
+
+const CACHE = { anthropic: { cacheControl: { type: 'ephemeral' } } } as const;
+
+/**
+ * Prompt caching for Anthropic, with two breakpoints: one on the system
+ * prompt (which caches the tool list before it too), and one on the last
+ * message before the newest page. That page is pruned on the next step, so
+ * caching it would only cost a write; everything before it is sent again
+ * unchanged, and is read from the cache instead.
+ */
+export function withCacheBreakpoints(
+  system: string,
+  messages: readonly ModelMessage[],
+): { instructions: SystemModelMessage; messages: ModelMessage[] } {
+  const page = newestPage(messages);
+  const mark = page ? page.message - 1 : messages.length - 1;
+  return {
+    instructions: { role: 'system', content: system, providerOptions: CACHE },
+    messages: messages.map((message, index) =>
+      index === mark
+        ? { ...message, providerOptions: { ...message.providerOptions, ...CACHE } }
+        : message,
+    ),
+  };
 }
 
 function outputText(output: unknown): string {

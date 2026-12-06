@@ -13,6 +13,8 @@ export interface TaskResult {
   steps: number;
   /** Confirmations the user was shown. */
   confirms: number;
+  /** Scripts run in the page (`scripting.executeScript` calls), where the browser lets us count. */
+  pageCalls?: number;
   ms: number;
   error?: string;
 }
@@ -46,6 +48,18 @@ function readResults(suite: Suite, browser: BrowserName): TaskResult[] {
   return [...byName.values()];
 }
 
+/** Scripts run in the page per step, over the tasks that passed and were counted. */
+function pageCallSummary(list: readonly TaskResult[]): string[] {
+  const counted = list.filter((result) => result.passed && result.pageCalls !== undefined);
+  const steps = counted.reduce((sum, result) => sum + result.steps, 0);
+  if (!steps) return [];
+  const calls = counted.reduce((sum, result) => sum + (result.pageCalls ?? 0), 0);
+  return [
+    '',
+    `Page calls: ${calls} scripts run in pages over ${steps} steps, ${(calls / steps).toFixed(1)} per step.`,
+  ];
+}
+
 const failure = (error?: string) => `FAIL: ${(error ?? '').split('\n')[0]?.slice(0, 80)}`;
 
 /** Writes `test-results/<suite>-<browser>.md` with the pass rate and a table. */
@@ -75,12 +89,13 @@ export function writeTaskReport(browser: BrowserName, suite: Suite): string | nu
           `# Fixture tasks in ${label}`,
           '',
           `${passed}/${list.length} passed (${rate}%), with a scripted model. ${when}`,
+          ...pageCallSummary(list),
           '',
-          '| Task | Covers | Result | Steps | Prompts | Time |',
-          '|---|---|---|---|---|---|',
+          '| Task | Covers | Result | Steps | Prompts | Page calls | Time |',
+          '|---|---|---|---|---|---|---|',
           ...list.map(
-            ({ task, passed: ok, steps, confirms, ms, error }) =>
-              `| ${task.name} | ${task.covers} | ${ok ? 'pass' : failure(error)} | ${steps} | ${confirms} | ${(ms / 1000).toFixed(1)}s |`,
+            ({ task, passed: ok, steps, confirms, pageCalls, ms, error }) =>
+              `| ${task.name} | ${task.covers} | ${ok ? 'pass' : failure(error)} | ${steps} | ${confirms} | ${pageCalls ?? '–'} | ${(ms / 1000).toFixed(1)}s |`,
           ),
           '',
         ];

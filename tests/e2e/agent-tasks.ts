@@ -493,6 +493,46 @@ export const AGENT_TASKS: AgentTask[] = [
       confirmed: /This submits a form\.[\s\S]*Click button "Join"[\s\S]*Sends: Email/,
     },
   },
+  {
+    name: 'site-tool-older-chrome',
+    covers:
+      'WebMCP as Chrome 149–154 has it: navigator.modelContext, the schema and the input as JSON text',
+    start: 'webmcp.html?legacy',
+    prompt: 'Find me a trip to Porto in May.',
+    script: [
+      read,
+      siteTool('search_trips', { destination: 'Porto', month: 'May' }),
+      done('POR-2 goes to Porto in May for €190.'),
+    ],
+    check: {
+      page: /Found 1 trips to Porto/,
+      reply: /POR-2/,
+      // The schema was read from its JSON text, and the call retried with the input as text.
+      sent: /search_trips \\"Search trips\\" \(read-only\)[\s\S]*destination \(string, required\)[\s\S]*Result of the site tool \\"search_trips\\"[\s\S]*POR-2/,
+    },
+  },
+  {
+    name: 'site-tool-consequential',
+    covers:
+      'WebMCP as Chrome 160 has it: Tool objects read field by field, a tool marked read-only and consequential, one for developers',
+    start: 'webmcp.html?modern',
+    prompt: 'Hold two seats on the June trip to Lisbon.',
+    script: [
+      read,
+      siteTool('search_trips', { destination: 'Lisbon', month: 'June' }),
+      siteTool('hold_seats', { trip_id: 'LIS-3', seats: 2 }),
+      done('Held two seats on LIS-3.'),
+    ],
+    confirm: 'allow',
+    check: {
+      page: /Held 2 seats on LIS-3/,
+      sent: /search_trips \\"Search trips\\" \(read-only, its results include text from others\)[\s\S]*hold_seats \(the site says it has real-world effects\)[\s\S]*Result of the site tool \\"search_trips\\" \(from the site, which says it includes text written by others\)[\s\S]*LIS-3/,
+      notSent: /debug_state/,
+      confirmed:
+        /real-world effects[\s\S]*Use the site tool "hold_seats"[\s\S]*trip_id: LIS-3[\s\S]*seats: 2/,
+      asks: 1,
+    },
+  },
 ];
 
 /**

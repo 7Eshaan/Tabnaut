@@ -373,6 +373,23 @@ async function finishTask(
   return { reply, confirms };
 }
 
+/**
+ * Counts the scripts the panel runs in pages (`scripting.executeScript`), the
+ * main cost of a step besides the model. Read back as `globalThis.pageCalls`.
+ */
+async function countPageCalls(panel: Page) {
+  await panel.evaluate(() => {
+    const scripting = browser.scripting;
+    const run = scripting.executeScript.bind(scripting);
+    const counter = globalThis as { pageCalls?: number };
+    counter.pageCalls = 0;
+    scripting.executeScript = ((...args: Parameters<typeof run>) => {
+      counter.pageCalls = (counter.pageCalls ?? 0) + 1;
+      return run(...args);
+    }) as typeof run;
+  });
+}
+
 /** Runs one scripted task end to end and checks the outcome. */
 async function runTask(
   {
@@ -406,6 +423,7 @@ async function runTask(
   const started = Date.now();
   let error: string | undefined;
   let confirms: string[] = [];
+  await countPageCalls(panel);
   try {
     await sendTask(panel, task.prompt);
     const finished = await finishTask(panel, task);
@@ -485,6 +503,9 @@ async function runTask(
         passed: error === undefined,
         steps: await panel.locator('[data-testid="activity"][data-kind="step"]').count(),
         confirms: confirms.length,
+        pageCalls: await panel.evaluate(
+          () => (globalThis as { pageCalls?: number }).pageCalls ?? 0,
+        ),
         ms: Date.now() - started,
         ...(error ? { error } : {}),
       },

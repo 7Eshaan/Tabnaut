@@ -8,28 +8,37 @@
 import type { LanguageModelUsage } from 'ai';
 import type { ProviderId } from '@/shared/providers';
 
-export const PRICES_AS_OF = '2026-12-05';
+export const PRICES_AS_OF = '2026-12-06';
 
 export interface Price {
   input: number;
   output: number;
   /** Cached input, when the provider charges less for it. */
   cacheRead?: number;
+  /** Input written to the cache, when the provider charges more for it (Anthropic: 5-minute cache). */
+  cacheWrite?: number;
   /** Higher rates for calls whose prompt is longer than `over` tokens. */
-  long?: { over: number; input: number; output: number; cacheRead?: number };
+  long?: {
+    over: number;
+    input: number;
+    output: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+  };
 }
 
 /** Built-in prices, by exact model ID (a dated suffix such as `-2026-11-01` also matches). */
 const KNOWN: Record<string, Price> = {
   // https://platform.claude.com/docs/en/about-claude/pricing
-  'claude-fable-5-2': { input: 8, output: 40, cacheRead: 0.2 },
-  'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2 },
-  'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.1 },
+  'claude-fable-5-2': { input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 },
+  'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+  'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   'claude-haiku-5-5': {
     input: 0.1,
     output: 0.5,
     cacheRead: 0.01,
-    long: { over: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05 },
+    cacheWrite: 0.125,
+    long: { over: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 },
   },
   // https://developers.openai.com/api/docs/pricing
   'gpt-5.5': { input: 5, output: 30, cacheRead: 0.5 },
@@ -79,14 +88,21 @@ export interface UsageTotal {
 
 export const NO_USAGE: UsageTotal = { input: 0, output: 0, cacheRead: 0, cost: null };
 
-/** The cost of one model call. */
+/** The cost of one model call. `inputTokens` counts cache reads and writes too. */
 export function callCost(usage: LanguageModelUsage, price: Price): number {
   const input = usage.inputTokens ?? 0;
   const output = usage.outputTokens ?? 0;
-  const cached = Math.min(usage.inputTokenDetails?.cacheReadTokens ?? 0, input);
+  const read = Math.min(usage.inputTokenDetails?.cacheReadTokens ?? 0, input);
+  const written = Math.min(usage.inputTokenDetails?.cacheWriteTokens ?? 0, input - read);
   const rates = price.long && input > price.long.over ? price.long : price;
-  const cacheRate = rates.cacheRead ?? rates.input;
-  return ((input - cached) * rates.input + cached * cacheRate + output * rates.output) / 1_000_000;
+  const plain = input - read - written;
+  return (
+    (plain * rates.input +
+      read * (rates.cacheRead ?? rates.input) +
+      written * (rates.cacheWrite ?? rates.input) +
+      output * rates.output) /
+    1_000_000
+  );
 }
 
 /** Adds one model call to the total. */
@@ -121,9 +137,10 @@ export function formatCost(cost: number): string {
   return `$${cost.toFixed(2)}`;
 }
 
-/** "12.3k tokens in · 450 out · ~$0.05", for the panel. */
+/** "12.3k tokens in (8.1k cached) · 450 out · ~$0.05", for the panel. */
 export function formatUsage(total: UsageTotal, local = false): string {
-  const parts = [`${tokens(total.input)} tokens in`, `${tokens(total.output)} out`];
+  const cached = total.cacheRead > 0 ? ` (${tokens(total.cacheRead)} cached)` : '';
+  const parts = [`${tokens(total.input)} tokens in${cached}`, `${tokens(total.output)} out`];
   if (local) parts.push('free (local)');
   else if (total.cost !== null) parts.push(`~${formatCost(total.cost)}`);
   return parts.join(' · ');

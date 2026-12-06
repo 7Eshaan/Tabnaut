@@ -337,17 +337,25 @@ export class BrowserHost implements AgentHost {
     this.#o.provenance.addPage(originOf(url), text);
   }
 
-  /** The page's WebMCP tools; none when there's no way to look, or the page won't say. */
-  async #siteTools(): Promise<PageSiteTools> {
+  /**
+   * The page's WebMCP tools; none when there's no way to look, or the page
+   * won't say. See `SiteTools.list` for `top` and `fresh`.
+   */
+  async #siteTools(options?: Parameters<SiteTools['list']>[1]): Promise<PageSiteTools> {
     const { siteTools } = this.#o;
     if (!siteTools) return { tools: [], forms: new Map() };
-    return siteTools.list(this.tabId);
+    return siteTools.list(this.tabId, options);
   }
 
-  async #page(before = ''): Promise<{ text: string; url: string }> {
+  /**
+   * Reads the page for a tool result. Script tools are listed again unless
+   * `fresh` is false (after an action that didn't move the page on), when the
+   * listing for the same document is used again.
+   */
+  async #page(before = '', { fresh = true } = {}): Promise<{ text: string; url: string }> {
     const read = await this.#o.reader.snapshot(this.tabId);
     this.#remember(read.formatted.text);
-    const tools = formatSiteTools((await this.#siteTools()).tools);
+    const tools = formatSiteTools((await this.#siteTools({ top: read.top, fresh })).tools);
     const text = [before, read.formatted.text, tools].filter(Boolean).join('\n\n');
     this.#saw(read.page.url, text);
     return { text: wrapPageContent(read.page.url, text), url: read.page.url };
@@ -518,7 +526,7 @@ export class BrowserHost implements AgentHost {
     const outcome = await this.#o.actor.act(this.tabId, action, checked.expect);
     // A new page may be on a site Tabnaut hasn't been allowed on yet.
     if (outcome.navigated) await this.#ensureAccess();
-    const page = await this.#page();
+    const page = await this.#page('', { fresh: outcome.navigated || outcome.moved === true });
     return {
       ok: outcome.ok,
       changed: outcome.changed,
@@ -548,6 +556,13 @@ export class BrowserHost implements AgentHost {
     }
     const { tools, forms } = await this.#siteTools();
     const tool = tools.find((entry) => entry.name === name);
+    if (tool?.ambiguous) {
+      return {
+        ok: false,
+        changed: false,
+        text: `Refused: more than one part of this page offers a site tool called "${name}", so Tabnaut can't tell which would run. Use the page's controls instead.`,
+      };
+    }
     if (!tool) {
       const offered = tools.map((entry) => entry.name).join(', ');
       return {
@@ -600,7 +615,7 @@ export class BrowserHost implements AgentHost {
       };
     }
     if (!siteTools) throw new HostError('Site tools aren’t available here.');
-    const outcome = await control.race(siteTools.run(tabId, tool.name, args));
+    const outcome = await control.race(siteTools.run(tabId, tool.name, args, control.signal));
     if (outcome.ok && outcome.navigated) await control.race(waitForLoad(tabId));
     await this.#ensureAccess();
     if (!outcome.ok) {
@@ -609,6 +624,8 @@ export class BrowserHost implements AgentHost {
         unsupported: 'the page offers it in a way Tabnaut can’t call',
         threw: 'it failed',
         timeout: `it didn’t answer within ${RUN_TIMEOUT_MS / 1000} seconds`,
+        ambiguous: 'more than one part of the page offers a tool with that name',
+        stopped: 'it was cancelled',
       }[outcome.reason];
       const page = await this.#page(
         outcome.message ? `The site's error message: ${JSON.stringify(outcome.message)}` : '',
@@ -620,8 +637,11 @@ export class BrowserHost implements AgentHost {
         text: `Couldn't use the site tool "${tool.name}": ${why}.\n\n${page.text}`,
       };
     }
+    const from = tool.untrustedResult
+      ? 'from the site, which says it includes text written by others'
+      : 'from the site';
     const page = await this.#page(
-      `Result of the site tool "${tool.name}" (from the site):\n${resultText(outcome.result)}`,
+      `Result of the site tool "${tool.name}" (${from}):\n${resultText(outcome.result)}`,
     );
     const moved = outcome.navigated ? ' The tab loaded a new page.' : '';
     return {

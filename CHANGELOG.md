@@ -12,6 +12,8 @@ All notable changes to Tabnaut. The format follows
   connection), at the step limit, going in circles or with no answer keeps its steps. Retry or
   continue from where it stopped, or type a message to carry on.
 - Each browser window has its own chat and task, and only one task runs per window at a time.
+- With Claude, the system prompt, the tools and earlier steps are cached at Anthropic, so each step
+  after the first costs less. The cost line shows how much input came from the cache.
 
 ### Changed
 
@@ -28,6 +30,12 @@ All notable changes to Tabnaut. The format follows
   model gave no answer, and why when it said.
 - Closing the tab a task was working in tells the model where the task went on. Closing all of its
   tabs ends the task with a message, not an error.
+- Site tools (WebMCP) work on Chrome 149 to 154, which take a tool's input as text, and on
+  Chrome 160, which changes how pages list their tools. **Stop** now stops a site tool that's
+  still running.
+- Each step makes less than half as many calls into the page (4.3 instead of 10.2 in the test
+  tasks): Tabnaut is added to a page once, highlights and acts in one call, and lists site tools
+  once per page.
 
 ### Security
 
@@ -47,6 +55,11 @@ All notable changes to Tabnaut. The format follows
   checked too.
 - Just before a step runs, the page is checked again: if where a form sends, what a control's name
   says, or what a key does changed after the check (or while you decided), the step doesn't run.
+- A site tool the site says has real-world effects always asks first, even if the site also
+  calls it read-only. Tools for the site's developers aren't offered, and a tool whose results
+  include text from others is labelled so.
+- Two site tools with the same name on one page, or tools a page passes on from another site in a
+  frame, aren't used.
 
 ## [0.4.0] - 2026-12-05
 
