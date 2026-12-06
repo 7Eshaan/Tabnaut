@@ -14,12 +14,15 @@ import { findModal, isSensitive } from './collect';
 import { deepActiveElement, frameOffset, shadowRootOf, squash, truncate } from './dom';
 import { chordLabel, type KeyChord, parseKeyChord } from './keys';
 import type { ElementRegistry } from './registry';
-import type { ActionResult, PageAction, TargetPoint } from './types';
+import type { ActionResult, KeyEffect, PageAction, TargetPoint } from './types';
 
 /** Quiet time (no DOM changes) that counts as settled, and the longest wait. */
 const QUIET_MS = 150;
 const MIN_WAIT_MS = 120;
 const MAX_WAIT_MS = 1500;
+
+/** Inputs that are buttons: Enter and Space press them. */
+const BUTTON_INPUTS = /^(submit|image|button|reset)$/;
 
 const TEXT_INPUT_TYPES = new Set([
   '',
@@ -44,10 +47,13 @@ const fail = (message: string): ActionResult => ({ ok: false, message, changed: 
 /** A short description of an element for messages: `button "Save"`. */
 export function describe(element: Element): string {
   const role = element.getAttribute('role') ?? element.localName;
+  const input = element.localName === 'input' ? (element as HTMLInputElement) : null;
   const label =
-    element.getAttribute('aria-label') ??
-    (element as HTMLInputElement).placeholder ??
-    element.textContent ??
+    element.getAttribute('aria-label') ||
+    (input && BUTTON_INPUTS.test(input.type) ? input.value : '') ||
+    input?.placeholder ||
+    element.textContent ||
+    element.getAttribute('title') ||
     '';
   const name = truncate(squash(label), 40);
   return name ? `${role} "${name}"` : role;
@@ -504,9 +510,48 @@ function tabbables(doc: Document): HTMLElement[] {
   );
 }
 
+/**
+ * What pressing `chord` on `target` does besides firing key events: the
+ * default actions `pressKey` performs. The safety facts use this same function,
+ * so the policy judges exactly what the key press will do.
+ */
+export function keyEffect(target: Element, chord: KeyChord): KeyEffect | null {
+  const { key } = chord;
+  const tag = target.localName;
+  const type = tag === 'input' ? (target as HTMLInputElement).type : '';
+  const editable = editableIn(target) === target;
+  const modified = chord.ctrl || chord.meta || chord.alt;
+  const buttonLike = tag === 'button' || target.getAttribute('role') === 'button';
+  if (key.key === 'Enter') {
+    if (tag === 'textarea' || (editable && tag !== 'input')) return modified ? null : 'newline';
+    if (tag === 'input') {
+      if (BUTTON_INPUTS.test(type)) return 'click';
+      // Implicit submission, as when a person presses Enter in a form field.
+      return (target as HTMLInputElement).form ? 'submit' : null;
+    }
+    return tag === 'a' || buttonLike ? 'click' : null;
+  }
+  if (key.key === ' ' && !editable) {
+    if (buttonLike || tag === 'summary') return 'click';
+    if (tag === 'input' && (BUTTON_INPUTS.test(type) || /^(checkbox|radio)$/.test(type))) {
+      return 'click';
+    }
+    return null;
+  }
+  if ((chord.ctrl || chord.meta) && key.key.toLowerCase() === 'v' && editable) return 'paste';
+  if (key.text && editable && !modified) return 'text';
+  return null;
+}
+
 /** Key events, plus the default actions browsers only perform for real key presses. */
 function pressKey(doc: Document, target: Element, chord: KeyChord): ActionResult {
   const { key } = chord;
+  const effect = keyEffect(target, chord);
+  if ((effect === 'text' || effect === 'paste') && isSensitive(target)) {
+    return fail(
+      'Tabnaut never types into password, payment or one-time-code fields. Ask the user to fill this one in.',
+    );
+  }
   const init = {
     key: key.key,
     code: key.code,
@@ -528,24 +573,19 @@ function pressKey(doc: Document, target: Element, chord: KeyChord): ActionResult
     const field = target as HTMLElement;
     const editable = editableIn(target) === target;
     const tag = target.localName;
+    // Text goes wherever focus is, so only type when the target really has it.
+    const focused = deepActiveElement(doc) === target;
     if ((chord.ctrl || chord.meta) && key.key.toLowerCase() === 'a' && editable) {
       if (tag === 'input' || tag === 'textarea') (target as Editable).select();
       else doc.execCommand('selectAll');
-    } else if (key.key === 'Enter') {
-      if (tag === 'textarea' || (editable && tag !== 'input')) insertText(doc, '\n');
-      else if (tag === 'input') {
-        const form = (target as HTMLInputElement).form;
-        // Implicit submission, as when a person presses Enter in a form field.
-        if (form) form.requestSubmit();
-      } else if (tag === 'a' || tag === 'button' || target.getAttribute('role') === 'button') {
-        field.click();
-      }
-    } else if (key.key === ' ' && !editable) {
-      if (tag === 'button' || tag === 'summary' || target.getAttribute('role') === 'button') {
-        field.click();
-      } else if (tag === 'input' && /^(checkbox|radio)$/.test((target as HTMLInputElement).type)) {
-        field.click();
-      }
+    } else if (effect === 'click') {
+      field.click();
+    } else if (effect === 'submit') {
+      (target as HTMLInputElement).form?.requestSubmit();
+    } else if (effect === 'newline') {
+      if (focused) insertText(doc, '\n');
+    } else if (effect === 'paste') {
+      // Only real (trusted) key presses paste; an untrusted one does nothing.
     } else if (key.key === 'Tab') {
       const list = tabbables(doc);
       const index = list.indexOf(target as HTMLElement);
@@ -556,7 +596,7 @@ function pressKey(doc: Document, target: Element, chord: KeyChord): ActionResult
       if (dialog?.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
     } else if ((key.key === 'Backspace' || key.key === 'Delete') && editable) {
       doc.execCommand(key.key === 'Backspace' ? 'delete' : 'forwardDelete');
-    } else if (key.text && editable && !chord.ctrl && !chord.meta && !chord.alt) {
+    } else if (effect === 'text' && key.text && focused) {
       insertText(doc, key.text);
     }
   }

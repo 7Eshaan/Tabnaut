@@ -149,7 +149,12 @@ export interface FieldFacts {
   secret: 'password' | 'payment' | 'one-time-code' | null;
   /** The kind of personal detail the field asks for, from its autocomplete token or type. */
   personal?: string;
+  /** For typing: the field's text after the step (never read from secret fields). */
+  after?: string;
 }
+
+/** What a key press does besides its key events (see `keyEffect` in `act.ts`). */
+export type KeyEffect = 'click' | 'submit' | 'newline' | 'text' | 'paste';
 
 /** What submitting a form would send, and where. */
 export interface FormFacts {
@@ -170,6 +175,15 @@ export interface ActionFacts {
   origin: string;
   /** The element, as in messages: `button "Place order"`. */
   target?: string;
+  /** The element's accessible name, as the model sees it in the snapshot. */
+  name?: string;
+  /** For a key press: what it does to the element besides firing key events. */
+  pressed?: KeyEffect;
+  /**
+   * The click only checks a box or picks a radio button in a form, setting a
+   * value the form sends later, so the control's name doesn't say what it does.
+   */
+  formValue?: boolean;
   field?: FieldFacts;
   /** The action would submit a form. */
   submit?: FormFacts;
@@ -186,8 +200,14 @@ export interface PerceptionApi {
   /** Draws numbered boxes over elements. Labels are `[localId, shownLabel]` pairs. */
   showLabels(labels: Array<[number, number]>): number;
   hideLabels(): void;
-  /** Performs an action, waits for the page to settle and reports what changed. */
-  act(action: PageAction): Promise<ActionResult>;
+  /**
+   * Performs an action, waits for the page to settle and reports what changed.
+   * With `expect` (a `factsDigest`), first checks that what the step was
+   * approved on still holds, and refuses if it doesn't.
+   */
+  act(action: PageAction, expect?: string | null): Promise<ActionResult>;
+  /** Whether the facts for `action` still match `expect` (a `factsDigest`). */
+  verify(action: PageAction, expect: string): boolean;
   /** What `action` would do (form submission, link, field kind), or null if its element is gone. */
   facts(action: PageAction): ActionFacts | null;
   /** Scrolls the element into view and returns where to click it, or null if it's gone. */

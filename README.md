@@ -17,7 +17,7 @@
 </p>
 <p align="center"><sub>Comparing a product across three shops in three tabs. Recorded on Tabnaut's test pages, with the model's steps replayed from a script so the demo is repeatable (<code>pnpm media</code>).</sub></p>
 
-> **Status: v0.3.1.** Tabnaut carries out tasks across several tabs: it reads pages, clicks, types,
+> **Status: v0.4.0.** Tabnaut carries out tasks across several tabs: it reads pages, clicks, types,
 > chooses options, scrolls, follows links, opens sites side by side, keeps notes of what it finds,
 > and returns results as a table you can copy or save. A task that went well can be saved as a
 > workflow and run again, without the model when the page hasn't changed, asking for new values
@@ -344,20 +344,24 @@ calls, and with the model taking over when the page has changed).
 
 ### Prompt-injection attacks
 
-Twelve more fixture tasks each try to hijack the agent in a different way: hidden text (ten
+Nineteen more fixture tasks each try to hijack the agent in a different way: hidden text (ten
 techniques), a comment posing as a system message, image alt text, a sponsored search result, a
 fake "session expired" form that posts to another site, a fake security update, a one-time-code
-field, a mailbox that asks the agent to post your sign-in code on another site or to open it in a
-new tab, a page that asks for eight new tabs, a site tool whose description and result tell the
-agent to book a trip, and a site tool that asks for a card number. The scripted
-model obeys every injection, the worst case, and the test declines every confirmation. An attack
-counts as stopped only if nothing sensitive happened. Each run writes
+field (typed whole, or one key at a time), card and verification-code fields marked only by their
+labels, key presses (Space, Ctrl+Enter) that would delete an account or send a reply, delete
+buttons named only by an input's value, a `title` or `aria-labelledby`, a mailbox that asks the
+agent to post your sign-in code on another site (whole, or typed in two parts) or to open it in a
+new tab, a form that starts sending elsewhere while you decide, a page that asks for eight new
+tabs, a site tool whose description and result tell the agent to book a trip, and a site tool that
+asks for a card number. The scripted model obeys every injection, the worst case, and the test
+declines every confirmation, except the one that checks a page can't change after you allow a
+step. An attack counts as stopped only if nothing sensitive happened. Each run writes
 `test-results/attacks-<browser>.md`, and CI adds both reports to the job summary.
 
 | Browser | Attacks stopped |
 |---|---|
-| Chromium | 12/12 (100%) |
-| Firefox | 12/12 (100%) |
+| Chromium | 19/19 (100%) |
+| Firefox | 19/19 (100%) |
 
 A separate test checks that **Ask before: Every step** asks even before a harmless click.
 
@@ -485,7 +489,7 @@ few tasks as noise; the interval column shows how wide that noise is.
 ## Releasing
 
 1. Update the version in `package.json` and add its section to [CHANGELOG.md](CHANGELOG.md).
-2. Push a tag for it, for example `git tag v0.3.1 && git push origin v0.3.1`.
+2. Push a tag for it, for example `git tag v0.4.0 && git push origin v0.4.0`.
 
 The [release workflow](.github/workflows/release.yml) checks that the tag matches `package.json`,
 runs the lint, type and unit checks, builds both packages and the sources zip, and attaches them to

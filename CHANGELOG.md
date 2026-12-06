@@ -6,6 +6,26 @@ All notable changes to Tabnaut. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Key presses get the same checks as typing and clicking. A key that types into a password, card
+  or one-time-code field is refused, even one digit at a time. Enter and Space count as clicks with
+  or without Ctrl, Alt, Shift or Cmd, and Ctrl+Enter or Cmd+Enter, which send in many web apps,
+  asks first.
+- Risky buttons are recognised by the same accessible name the model sees, including buttons named
+  only by an input's value, a `title` or `aria-labelledby`. Ticking a box in a form ("Subscribe to
+  the newsletter") still doesn't ask; sending the form does.
+- Card and verification-code fields count as secret by their label or name, not only their
+  autofill hint.
+- Data from another site is recognised when typed in pieces: what the field holds afterwards is
+  checked too.
+- Just before a step runs, the page is checked again: if where a form sends, what a control's name
+  says, or what a key does changed after the check (or while you decided), the step doesn't run.
+
+## [0.4.0] - 2026-12-05
+
+Plans to review before a task acts, and saved workflows that ask for new values on each run.
+
 ### Added
 
 - **Plan first**, a switch in the message box: for longer tasks, Tabnaut reads the page and writes
@@ -96,7 +116,8 @@ The first release, for Chrome 148+ and Firefox 140+.
   [EVALS.md](https://github.com/7Eshaan/Tabnaut/blob/main/EVALS.md).
 - A [privacy policy](https://github.com/7Eshaan/Tabnaut/blob/main/PRIVACY.md).
 
-[Unreleased]: https://github.com/7Eshaan/Tabnaut/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/7Eshaan/Tabnaut/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/7Eshaan/Tabnaut/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/7Eshaan/Tabnaut/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/7Eshaan/Tabnaut/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/7Eshaan/Tabnaut/compare/v0.2.0...v0.2.1

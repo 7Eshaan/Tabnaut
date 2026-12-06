@@ -82,8 +82,12 @@ export class PageActor {
     this.#trusted = trusted;
   }
 
-  /** Runs `action`, whose ID is page-wide (from the merged snapshot). */
-  async act(tabId: number, action: PageAction): Promise<ActOutcome> {
+  /**
+   * Runs `action`, whose ID is page-wide (from the merged snapshot). With
+   * `expect` (the `factsDigest` the safety check used), the page first checks
+   * that nothing the decision rested on has changed, and refuses if it has.
+   */
+  async act(tabId: number, action: PageAction, expect?: string): Promise<ActOutcome> {
     const ref = action.id === undefined ? undefined : this.#reader.resolve(tabId, action.id);
     if (action.id !== undefined && !ref) {
       return {
@@ -121,8 +125,8 @@ export class PageActor {
         frameId === 0 &&
         (action.type === 'click' || (action.type === 'press_key' && parseKeyChord(action.key)));
       const running = useTrusted
-        ? this.#actTrusted(tabId, documentKey, local, trusted)
-        : this.#exec(tabId, frameId, documentKey, local);
+        ? this.#actTrusted(tabId, documentKey, local, trusted, expect ?? null)
+        : this.#exec(tabId, frameId, documentKey, local, expect ?? null);
       // Answered after the race is decided, or failed because the page went away.
       running.catch(() => {});
       // Firefox never answers a call whose page unloads mid-way, so race the
@@ -208,15 +212,16 @@ export class PageActor {
     frameId: number,
     documentKey: string | null,
     action: PageAction,
+    expect: string | null,
   ): Promise<Called<ActionResult>> {
     const [first] = await browser.scripting.executeScript({
       target: { tabId, frameIds: [frameId] },
-      func: async (key: string | null, act: PageAction) => {
+      func: async (key: string | null, act: PageAction, digest: string | null) => {
         const api = globalThis.__tabnaut;
         if (!api || (key !== null && api.documentKey !== key)) return { stale: true as const };
-        return { stale: false as const, value: await api.act(act) };
+        return { stale: false as const, value: await api.act(act, digest) };
       },
-      args: [documentKey, action],
+      args: [documentKey, action, expect],
     });
     const result = first?.result as Called<ActionResult> | undefined;
     if (!result) throw new Error('The page did not answer.');
@@ -228,6 +233,7 @@ export class PageActor {
     documentKey: string | null,
     action: PageAction,
     trusted: TrustedInput,
+    expect: string | null,
   ): Promise<Called<ActionResult>> {
     let point: TargetPoint | null = null;
     if (action.id !== undefined) {
@@ -254,15 +260,32 @@ export class PageActor {
       }
       // Something covers the element: a real click would land on that instead.
       if (point.covered && action.type === 'click') {
-        return this.#exec(tabId, 0, documentKey, action);
+        return this.#exec(tabId, 0, documentKey, action, expect);
       }
     }
 
-    await browser.scripting.executeScript({
+    // Check the step still matches what was approved, then start watching, in one call.
+    const [observed] = await browser.scripting.executeScript({
       target: { tabId, frameIds: [0] },
-      func: (id: number | undefined) => globalThis.__tabnaut?.observe(id),
-      args: [action.id],
+      func: (act: PageAction, digest: string | null) => {
+        const api = globalThis.__tabnaut;
+        if (!api) return false;
+        if (digest !== null && !api.verify(act, digest)) return 'changed' as const;
+        api.observe(act.id);
+        return true;
+      },
+      args: [action, expect],
     });
+    if (observed?.result === 'changed') {
+      return {
+        value: {
+          ok: false,
+          changed: false,
+          message:
+            'The page changed after this step was checked, so it didn’t run. Read the page again before trying it.',
+        },
+      };
+    }
     let done: string;
     if (action.type === 'click' && point) {
       await trusted.click(tabId, point.x, point.y);
@@ -281,7 +304,7 @@ export class PageActor {
       await trusted.key(tabId, chord);
       done = `Pressed ${action.key} (trusted input).`;
     } else {
-      return this.#exec(tabId, 0, documentKey, action);
+      return this.#exec(tabId, 0, documentKey, action, expect);
     }
     const [settled] = await browser.scripting.executeScript({
       target: { tabId, frameIds: [0] },

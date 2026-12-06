@@ -5,13 +5,17 @@
  * facts whether to ask the user first. They are read from the DOM, not from
  * anything the model says.
  */
-import { accessibleName } from './accname';
-import { describe as describeElement, editableIn } from './act';
+import { accessibleName, nameHint } from './accname';
+import { describe as describeElement, editableIn, keyEffect } from './act';
 import { secretKind } from './collect';
 import { deepActiveElement } from './dom';
 import { parseKeyChord } from './keys';
 import type { ElementRegistry } from './registry';
+import { classify } from './roles';
 import type { ActionFacts, FieldFacts, FormFacts, PageAction } from './types';
+
+/** The longest field value the facts carry, for the data checks. */
+const MAX_AFTER = 20_000;
 
 /** Inputs whose value a form sends but that aren't something the user typed. */
 const NOT_TYPED = new Set(['hidden', 'submit', 'button', 'reset', 'image', 'file']);
@@ -35,6 +39,44 @@ export function fieldFacts(field: Element): FieldFacts {
     PERSONAL.exec(autocomplete)?.[1] ?? (type === 'email' || type === 'tel' ? type : '');
   if (personal) facts.personal = personal;
   return facts;
+}
+
+/**
+ * The element's name as the snapshot shows it to the model (its accessible
+ * name), or a hint from its markup when it has none. The policy reads risk
+ * from this, so it judges the control the model chose, not a cruder label.
+ */
+function nameFor(element: Element): string {
+  const kind = classify(element, false);
+  // Anything clickable takes its name from its content, as buttons do.
+  const role = kind.type === 'control' ? kind.role : 'button';
+  return accessibleName(element, role) || nameHint(element);
+}
+
+/**
+ * What `field` will hold after `text` goes in. Typing replaces the text or adds
+ * to the end, as `typeInto` does; a key press types at the caret if the field
+ * has focus.
+ */
+function textAfter(field: Element, text: string, clear: boolean, atCaret = false): string {
+  let after: string;
+  if (field.localName === 'input' || field.localName === 'textarea') {
+    const input = field as HTMLInputElement | HTMLTextAreaElement;
+    const value = input.value;
+    after = clear ? text : value + text;
+    if (atCaret && !clear && deepActiveElement(field.ownerDocument) === field) {
+      try {
+        const start = input.selectionStart;
+        const end = input.selectionEnd;
+        if (start !== null && end !== null) after = value.slice(0, start) + text + value.slice(end);
+      } catch {
+        // Some input types (email, number) have no selection API.
+      }
+    }
+  } else {
+    after = clear ? text : (field.textContent ?? '') + text;
+  }
+  return after.slice(0, MAX_AFTER);
 }
 
 function isSearchForm(form: HTMLFormElement): boolean {
@@ -100,8 +142,19 @@ function linkFacts(element: Element): ActionFacts['link'] {
   return { href: anchor.href, download: anchor.hasAttribute('download') };
 }
 
+/**
+ * A native checkbox or radio button in a form: clicking it only sets a value,
+ * which the form sends later (and sending is checked on its own).
+ */
+function setsFormValue(element: Element): boolean {
+  if (element.localName !== 'input') return false;
+  const input = element as HTMLInputElement;
+  return (input.type === 'checkbox' || input.type === 'radio') && input.form !== null;
+}
+
 /** Facts about a click (or a key press that acts like one) on `element`. */
 function activationFacts(facts: ActionFacts, element: Element): void {
+  if (setsFormValue(element)) facts.formValue = true;
   const submit = submittedBy(element);
   if (submit) facts.submit = formFacts(submit.form, submit.submitter);
   const link = linkFacts(element);
@@ -118,7 +171,10 @@ export function actionFacts({ doc, registry }: FactsDeps, action: PageAction): A
   const element = action.id === undefined ? null : (registry.resolve(action.id) ?? null);
   if (action.id !== undefined && !element) return null;
   const facts: ActionFacts = { origin: originOf(element?.ownerDocument ?? doc) };
-  if (element) facts.target = describeElement(element);
+  if (element) {
+    facts.target = describeElement(element);
+    facts.name = nameFor(element);
+  }
 
   switch (action.type) {
     case 'click':
@@ -126,26 +182,32 @@ export function actionFacts({ doc, registry }: FactsDeps, action: PageAction): A
       break;
     case 'type': {
       const field = element ? editableIn(element) : null;
-      if (field) facts.field = fieldFacts(field);
+      if (field) {
+        facts.field = fieldFacts(field);
+        if (!facts.field.secret) {
+          facts.field.after = textAfter(field, action.text, action.clear ?? true);
+        }
+      }
       break;
     }
     case 'press_key': {
+      // The same decision pressKey() makes, whatever the modifier keys.
       const chord = parseKeyChord(action.key);
       const target = element ?? deepActiveElement(doc);
-      if (!chord || !target || chord.ctrl || chord.alt || chord.meta) break;
-      if (!element) facts.target = describeElement(target);
-      const tag = target.localName;
-      if (chord.key.key === 'Enter') {
-        if (tag === 'input') {
-          // Enter in a form field submits its form.
-          const form = (target as HTMLInputElement).form;
-          if (form && !submittedBy(target)) facts.submit = formFacts(form, null);
-          else activationFacts(facts, target);
-        } else if (tag !== 'textarea') {
-          activationFacts(facts, target);
-        }
-      } else if (chord.key.key === ' ' && tag !== 'input' && tag !== 'textarea') {
-        activationFacts(facts, target);
+      if (!chord || !target) break;
+      if (!element) {
+        facts.target = describeElement(target);
+        facts.name = nameFor(target);
+      }
+      if (editableIn(target) === target) facts.field = fieldFacts(target);
+      const effect = keyEffect(target, chord);
+      if (effect) facts.pressed = effect;
+      if (effect === 'click') activationFacts(facts, target);
+      else if (effect === 'submit') {
+        const form = (target as HTMLInputElement).form;
+        if (form) facts.submit = formFacts(form, null);
+      } else if (effect === 'text' && facts.field && !facts.field.secret && chord.key.text) {
+        facts.field.after = textAfter(target, chord.key.text, false, true);
       }
       break;
     }

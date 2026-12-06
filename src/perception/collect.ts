@@ -451,6 +451,19 @@ function safeMatches(element: Element, selector: string): boolean {
 
 /** Autofill hints for payment data; values of these fields are never read. */
 const PAYMENT_AUTOCOMPLETE = /\bcc-(number|csc|exp|exp-month|exp-year)\b/;
+/** Labels of card fields, for forms without autofill hints. */
+const PAYMENT_LABEL =
+  /\b(card ?number|(credit|debit) card|card no|cvc2?|cvv2?|csc|card (security|verification) (code|number))\b/i;
+/** Labels of one-time-code fields. */
+const CODE_LABEL =
+  /\b(one[- ]?time (pass)?code|one[- ]?time password|otp|totp|verification code|2fa|two[- ]factor( code)?|auth(entication|enticator)? code|security code|passcode|sms code)\b/i;
+/** The same in `name` and `id` attributes, where words run together with - or _. */
+const PAYMENT_ATTRIBUTE =
+  /(^|[^a-z])(cc-?num(ber)?|card-?num(ber)?|cardnumber|cvc|cvv|csc)([^a-z]|$)/i;
+const CODE_ATTRIBUTE = /(^|[^a-z])(otp|totp|mfa|2fa|one-?time-?code)([^a-z]|$)/i;
+
+/** Input types a card number or code could be typed into. */
+const TEXT_LIKE = new Set(['', 'text', 'tel', 'number', 'search']);
 
 /** The kind of secret a field holds, if any: Tabnaut never reads or types these. */
 export function secretKind(element: Element): 'password' | 'payment' | 'one-time-code' | null {
@@ -460,6 +473,12 @@ export function secretKind(element: Element): 'password' | 'payment' | 'one-time
   const autocomplete = input.getAttribute('autocomplete') ?? '';
   if (PAYMENT_AUTOCOMPLETE.test(autocomplete)) return 'payment';
   if (/\bone-time-code\b/.test(autocomplete)) return 'one-time-code';
+  // Many forms skip autofill hints, so read the label and the field's name too.
+  if (!TEXT_LIKE.has(input.type)) return null;
+  const label = accessibleName(input, 'textbox');
+  const attributes = `${input.name} ${input.id}`.replace(/_/g, '-');
+  if (PAYMENT_LABEL.test(label) || PAYMENT_ATTRIBUTE.test(attributes)) return 'payment';
+  if (CODE_LABEL.test(label) || CODE_ATTRIBUTE.test(attributes)) return 'one-time-code';
   return null;
 }
 

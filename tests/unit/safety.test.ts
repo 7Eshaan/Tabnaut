@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ActionFacts } from '@/perception/types';
+import { factsDigest } from '@/safety/digest';
 import { assessAction, assessNavigate, riskFromName, stricter } from '@/safety/policy';
 import { addressData, distinctivePieces, Provenance } from '@/safety/provenance';
 
@@ -135,6 +136,75 @@ describe('assessAction', () => {
     ).toBe('allow');
   });
 
+  it('treats Enter and Space as clicks, whatever the modifier keys', () => {
+    const named = facts({ target: 'button "Delete account"' });
+    for (const key of ['Enter', 'Return', 'Space', 'Spacebar', 'Shift+Space', 'Control+Enter']) {
+      expect(assessAction({ type: 'press_key', id: 1, key }, named, risky).kind, key).toBe(
+        'delete',
+      );
+    }
+  });
+
+  it('asks before Ctrl+Enter or Cmd+Enter, which send in many apps', () => {
+    // A name that says nothing on its own ("Reply" would already ask).
+    const reply = facts({ target: 'textbox "Message"' });
+    for (const key of ['Control+Enter', 'Meta+Enter', 'Cmd+Enter']) {
+      expect(assessAction({ type: 'press_key', id: 1, key }, reply, risky), key).toMatchObject({
+        decision: 'confirm',
+        kind: 'publish',
+      });
+    }
+    expect(
+      assessAction({ type: 'press_key', id: 1, key: 'Shift+Enter' }, reply, risky).decision,
+    ).toBe('allow');
+    // A search box on the same site can still be submitted with it.
+    const search = facts({
+      submit: {
+        action: 'https://shop.example/search',
+        method: 'get',
+        search: true,
+        fields: ['Search'],
+        password: false,
+      },
+    });
+    expect(
+      assessAction({ type: 'press_key', id: 1, key: 'Control+Enter' }, search, risky).decision,
+    ).toBe('allow');
+  });
+
+  it('refuses key presses that type or paste into a secret field', () => {
+    const otp = facts({ field: { secret: 'one-time-code' } });
+    for (const pressed of ['text', 'paste'] as const) {
+      expect(
+        assessAction({ type: 'press_key', id: 2, key: '4' }, { ...otp, pressed }, risky),
+      ).toMatchObject({ decision: 'block', kind: 'secret' });
+    }
+    // Moving around in the field, or submitting it, isn't typing.
+    expect(assessAction({ type: 'press_key', id: 2, key: 'ArrowLeft' }, otp, risky).decision).toBe(
+      'allow',
+    );
+  });
+
+  it('asks before pasting from the clipboard', () => {
+    expect(
+      assessAction(
+        { type: 'press_key', id: 2, key: 'Control+v' },
+        facts({ pressed: 'paste', field: { secret: null } }),
+        risky,
+      ),
+    ).toMatchObject({ decision: 'confirm', kind: 'data' });
+  });
+
+  it('reads risk from the accessible name when the short label has none', () => {
+    // `<input type="button" value="Delete account">`: the short label is just "input".
+    expect(
+      assessAction(click, facts({ target: 'input', name: 'Delete account' }), risky).kind,
+    ).toBe('delete');
+    expect(
+      assessAction(click, facts({ target: 'button', name: 'Remove all files' }), risky).kind,
+    ).toBe('delete');
+  });
+
   it('asks before every step in "every" mode, except scrolling', () => {
     expect(assessAction(click, facts({ target: 'button "Next"' }), every).kind).toBe('every');
     expect(assessAction({ type: 'scroll', direction: 'down' }, facts({}), every).decision).toBe(
@@ -177,6 +247,34 @@ describe('stricter', () => {
   });
 });
 
+describe('factsDigest', () => {
+  const form = (action: string) => ({
+    action,
+    method: 'post',
+    search: false,
+    fields: ['Email'],
+    password: false,
+  });
+
+  it('ignores changes that don’t matter to the decision', () => {
+    const before = facts({ target: 'button "Resend code (29s)"', name: 'Resend code (29s)' });
+    const after = facts({ target: 'button "Resend code (28s)"', name: 'Resend code (28s)' });
+    expect(factsDigest(after)).toBe(factsDigest(before));
+    expect(factsDigest(facts({ submit: form('https://shop.example/a?x=1') }))).toBe(
+      factsDigest(facts({ submit: form('https://shop.example/b') })),
+    );
+  });
+
+  it('changes when the risk, the destination or the field changes', () => {
+    const base = facts({ name: 'Save draft', submit: form('https://shop.example/save') });
+    const digest = factsDigest(base);
+    expect(factsDigest({ ...base, name: 'Delete account' })).not.toBe(digest);
+    expect(factsDigest({ ...base, submit: form('https://evil.example/save') })).not.toBe(digest);
+    expect(factsDigest({ ...base, field: { secret: 'password' } })).not.toBe(digest);
+    expect(factsDigest({ ...base, pressed: 'submit' })).not.toBe(digest);
+  });
+});
+
 describe('Provenance', () => {
   const mail = 'https://mail.example';
   const forum = 'https://forum.example';
@@ -213,6 +311,16 @@ describe('Provenance', () => {
     trail.addPage(mail, 'Ship to 221B Baker Street');
     expect(trail.foreign('221B Baker Street', forum)).toBeNull();
     expect(trail.foreign('221B Baker Street', forum, { personal: true })?.origin).toBe(mail);
+  });
+
+  it('finds data typed in pieces once the pieces are put together', () => {
+    const trail = new Provenance();
+    trail.addPage(mail, 'Your sign-in code is 482913.');
+    // Each piece alone is too short to recognise...
+    expect(trail.foreign('My code is 482', forum)).toBeNull();
+    expect(trail.foreign('913', forum)).toBeNull();
+    // ...so the host also checks what the field holds afterwards.
+    expect(trail.foreign('My code is 482913', forum)?.sample).toBe('482913');
   });
 
   it('reads data out of addresses', () => {

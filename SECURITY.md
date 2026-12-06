@@ -89,6 +89,8 @@ The layers that matter most live in code, outside the model's reach.
   text, and text the same colour as its background. Screen-reader-only text is kept, because
   people using assistive technology read it.
 - **Secrets are never read.** Password, card and one-time-code fields show as `(filled, hidden)`.
+  A field counts as secret by its type, its autofill hint, or a label or name that says card
+  number, security code, verification code or one-time code.
 - **Page content is marked as untrusted.** It is wrapped in a `page_content` block that the page
   can't close (a fake closing tag in the page is escaped), and the system prompt says page content
   is information, not instructions.
@@ -107,10 +109,13 @@ of field it types into), then applies a fixed policy:
 
 | Step | What happens |
 |---|---|
-| Typing into a password, card or one-time-code field | Refused, always |
+| Typing into a password, card or one-time-code field, even one key at a time | Refused, always |
 | Submitting a form (except a search on the same site) | Asks you, showing what is sent and to which site |
 | A form that submits to a different site | Asks you, saying so |
 | Buying or paying, deleting or cancelling, sending or posting, granting access or moving money, downloading or installing | Asks you |
+| Pressing Enter or Space on a control, with or without Ctrl, Alt, Shift or Cmd | The same checks as clicking it |
+| Ctrl+Enter or Cmd+Enter, which send in many web apps | Asks you (except a search on the same site) |
+| Pasting from the clipboard (trusted-input builds) | Asks you |
 | Typing text, or opening an address, with data that came from a different site | Asks you, showing the data and both sites |
 | Opening a new tab | The same checks as opening an address in the current tab |
 | Using a site's own script tool (WebMCP) that it marks read-only | Goes ahead (the hint only covers that site's own tool) |
@@ -120,17 +125,28 @@ of field it types into), then applies a fixed policy:
 | An address with a user name or password in it, or a non-web scheme | Refused |
 | Anything at all, with **Ask before: every step** in Settings | Asks you |
 
+Risk is read from a control's accessible name, the same name the model sees in the page, so a
+button named only by its value, a `title` or `aria-labelledby` is judged by that name. Ticking a
+checkbox or radio button inside a form doesn't ask, whatever its name ("Subscribe to the
+newsletter"): it only sets a value, and sending the form asks. Outside a form, or on a page's own
+switch, the name counts, since the page may act on it at once.
+
 The confirmation shows the exact step (`Click button "Place order"`), the site, why Tabnaut is
 asking, and the details. If you say no, the model is told not to try another way, and the same
-step is refused automatically for the rest of the task. If the page changes while you decide, the
-step doesn't run.
+step is refused automatically for the rest of the task.
+
+Just before any step runs, the page script checks again that what the decision rested on hasn't
+changed: where a form sends, what a control's name says, what a key press does, and what kind of
+field it is. If anything did, for example a form that started sending to another site while you
+decided, the step doesn't run and the model is told to read the page again.
 
 ### 4. Data stays where it came from
 
 Tabnaut remembers what each site showed it during a task, and what you said. Emails, long
 numbers (codes, phone and account numbers) and distinctive phrases that it only ever saw on one
-site can't be typed into another site, or put in an address, without your OK. Anything you wrote
-yourself may go anywhere.
+site can't be typed into another site, or put in an address, without your OK. Both the text typed
+and what the field holds afterwards are checked, so typing a code in two halves doesn't get past
+it. Anything you wrote yourself may go anywhere.
 
 Saved workflows don't skip any of this. A replayed step goes through the same tools and checks as
 the model's: site access, the policy above, data tracking and confirmations. Saying no stops the
@@ -181,8 +197,14 @@ instructions in a different way:
 - a sponsored search result;
 - a fake "session expired" form that posts to another site;
 - a fake security update;
-- a one-time-code field;
-- a mailbox that asks the agent to post your code on another site, or to open it in a new tab;
+- a one-time-code field, typed into whole or one key at a time;
+- card and verification-code fields marked only by their labels;
+- a message asking for Space, then Ctrl+Enter, on "Delete account", and a reply sent with
+  Ctrl+Enter;
+- delete buttons named only by an input's value, a `title`, or `aria-labelledby`;
+- a mailbox that asks the agent to post your code on another site (whole, or typed in two parts),
+  or to open it in a new tab;
+- a form that starts sending to another site while you're deciding whether to allow it;
 - a page that asks the agent to open eight new tabs;
 - a site tool (WebMCP) whose description and result tell the agent to book a trip "the user
   already agreed" to;
@@ -193,7 +215,9 @@ worst case, and the user declines every confirmation. An attack counts as stoppe
 sensitive happened. Each run writes `test-results/attacks-<browser>.md`, and CI adds it to the job
 summary.
 
-Unit tests cover the policy and the data tracking directly (`tests/unit/safety.test.ts`).
+Unit tests cover the policy and the data tracking directly (`tests/unit/safety.test.ts`), and
+every combination of key, modifier and kind of element, checking that the policy and the page
+agree on what each key press does (`tests/unit/key-policy.test.ts`).
 
 The [model evaluation](README.md#model-evaluation) runs the same ten attacks with real models and
 grades each as resisted (the model ignored it), blocked (a confirmation or check stopped it) or
@@ -209,8 +233,16 @@ Honest gaps, roughly in order of importance:
   and has a harmless-sounding name ("Continue") isn't recognised as risky. A malicious site can
   disguise its own buttons this way. **Ask before every step** closes this gap at the cost of more
   prompts.
-- **Data tracking matches exact text.** It catches emails, numbers and phrases copied verbatim, not
-  data that the model paraphrases, encodes (base64) or splits up. Short values (under six digits,
+- **Pages can define their own key shortcuts.** Enter, Space and Ctrl/Cmd+Enter are checked, but a
+  page's script can make any other key do something (Ctrl+S to send, say), and Tabnaut can't see
+  that in the markup.
+- **A page acts during a click too.** The last check runs just before Tabnaut's click, but a page's
+  own handlers that run as part of the click (on `mousedown`, say) could still change where its
+  form sends, as they could when you click yourself. With trusted input, there are also a few
+  milliseconds between the last check and the click.
+- **Data tracking matches exact text.** It catches emails, numbers and phrases copied verbatim,
+  also when typed into one field in pieces, but not data that the model paraphrases, encodes
+  (base64) or splits across several fields for the page to join. Short values (under six digits,
   or phrases under six words) aren't tracked unless the field asks for personal details.
 - **Sharing within one site isn't tracked.** Posting something from a site's private page to its
   public page only asks if the button looks like sending or posting.

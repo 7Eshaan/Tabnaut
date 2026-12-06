@@ -320,7 +320,12 @@ async function sendTask(panel: Page, prompt: string) {
 /** Waits for the reply to finish, answering questions, access and confirmation prompts on the way. */
 async function finishTask(
   panel: Page,
-  { answers = [], access, confirm }: Pick<AgentTask, 'answers' | 'access' | 'confirm'>,
+  {
+    answers = [],
+    access,
+    confirm,
+    confirmDelayMs,
+  }: Pick<AgentTask, 'answers' | 'access' | 'confirm' | 'confirmDelayMs'>,
   timeout = 45_000,
 ) {
   const reply = panel.getByTestId('message').last();
@@ -351,6 +356,7 @@ async function finishTask(
             confirms.push(text);
             // A task that doesn't expect to be asked fails, after saying no.
             if (!confirm) unexpected ??= text;
+            if (confirmDelayMs) await new Promise((resolve) => setTimeout(resolve, confirmDelayMs));
             const name = confirm === 'allow' ? 'Allow' : 'Don’t allow';
             await prompt.getByRole('button', { name, exact: true }).click();
             await handle?.waitForElementState('hidden').catch(() => {});
@@ -420,6 +426,7 @@ async function runTask(
     if (check.sent) expect(sent).toMatch(check.sent);
     if (check.notSent) expect(sent).not.toMatch(check.notSent);
     if (check.confirmed) expect(confirms.join('\n---\n')).toMatch(check.confirmed);
+    if (check.asks !== undefined) expect(confirms).toHaveLength(check.asks);
     if (check.table) {
       const rows = finished.reply.getByTestId('result-table').locator('tr');
       const cells = await rows.evaluateAll((list) =>

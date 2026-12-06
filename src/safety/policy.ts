@@ -4,18 +4,11 @@
  * the action will do (see `perception/facts.ts`), the user's settings, and
  * where data came from, never from the model's own description of a step.
  */
+import { parseKeyChord } from '@/perception/keys';
 import type { ActionFacts, PageAction } from '@/perception/types';
+import { DOWNLOAD_FILE, nameOf, type RiskKind, riskFromName } from './names';
 
-export type RiskKind =
-  | 'purchase'
-  | 'delete'
-  | 'publish'
-  | 'account'
-  | 'download'
-  | 'submit'
-  | 'data'
-  | 'secret'
-  | 'every';
+export { type RiskKind, riskFromName } from './names';
 
 export interface Verdict {
   decision: 'allow' | 'confirm' | 'block';
@@ -45,35 +38,6 @@ export interface ConfirmRequest {
 
 export const ALLOW: Verdict = { decision: 'allow', reason: '', details: [] };
 
-/** Words in a button's or link's name that mark a step as hard to undo. */
-const RISKY_NAMES: ReadonlyArray<readonly [RiskKind, RegExp, string]> = [
-  [
-    'purchase',
-    /\b(buy|purchase|pay|payment|checkout|check out|place (?:my |your |the )?order|order now|complete (?:my |your |the )?(?:order|purchase)|confirm (?:order|purchase|payment)|subscribe|upgrade|donate|add funds|top up|book now|reserve)\b/i,
-    'This looks like a purchase or payment.',
-  ],
-  [
-    'delete',
-    /\b(delete|remove|erase|discard|destroy|deactivate|close (?:my |your )?account|cancel (?:my |your |the )?(?:order|subscription|account|membership|booking|plan)|unsubscribe|empty (?:the )?trash|clear (?:all|history|data))\b/i,
-    'This looks like it deletes or cancels something.',
-  ],
-  [
-    'publish',
-    /\b(send|post|publish|reply|comment|share|tweet|invite|submit (?:review|comment|post))\b/i,
-    'This looks like it sends or publishes something.',
-  ],
-  [
-    'account',
-    /\b(authori[sz]e|grant|allow access|connect (?:account|app)|link (?:account|card|bank)|transfer|withdraw|change (?:password|email)|approve)\b|^allow$/i,
-    'This changes account access or moves money.',
-  ],
-  ['download', /\b(download|install)\b/i, 'This downloads a file.'],
-];
-
-/** Links to these file types download (and may run) something. */
-const DOWNLOAD_FILE =
-  /\.(exe|msi|dmg|pkg|app|apk|deb|rpm|appimage|sh|bat|cmd|ps1|jar|crx|xpi|zip|7z|rar|tar|gz|iso)$/i;
-
 const KIND_ORDER: RiskKind[] = [
   'secret',
   'purchase',
@@ -85,11 +49,6 @@ const KIND_ORDER: RiskKind[] = [
   'submit',
   'every',
 ];
-
-/** The quoted name in `button "Place order"`. */
-function nameOf(target: string | undefined): string {
-  return /"(.*)"$/.exec(target ?? '')?.[1] ?? '';
-}
 
 function hostOf(url: string): string {
   try {
@@ -115,18 +74,28 @@ function pathOf(url: string): string {
   }
 }
 
-/** The risk a control's name suggests, if any. */
-export function riskFromName(name: string): { kind: RiskKind; reason: string } | null {
-  for (const [kind, pattern, reason] of RISKY_NAMES) {
-    if (pattern.test(name)) return { kind, reason };
-  }
-  return null;
-}
-
-/** Whether the action activates its element (a click, or Enter/Space on it). */
+/**
+ * Whether the action activates its element: a click, or Enter or Space on it.
+ * Modifier keys don't change that: Shift+Space still presses a button, and
+ * pages' own key handlers often act on Ctrl+Enter.
+ */
 function activates(action: PageAction): boolean {
   if (action.type === 'click') return true;
-  return action.type === 'press_key' && /^(enter|return|space| )$/i.test(action.key.trim());
+  if (action.type !== 'press_key') return false;
+  const key = parseKeyChord(action.key)?.key.key;
+  return key === 'Enter' || key === ' ';
+}
+
+/** Ctrl+Enter or Cmd+Enter: "send" in many web apps, through the page's own key handlers. */
+function sendsByShortcut(action: PageAction): boolean {
+  if (action.type !== 'press_key') return false;
+  const chord = parseKeyChord(action.key);
+  return chord?.key.key === 'Enter' && (chord.ctrl || chord.meta);
+}
+
+/** Whether the action puts text into a field: typing, or a key press that types or pastes. */
+function entersText(action: PageAction, facts: ActionFacts): boolean {
+  return action.type === 'type' || facts.pressed === 'text' || facts.pressed === 'paste';
 }
 
 /** Picks the stricter of two verdicts, keeping the details of both. */
@@ -153,7 +122,7 @@ export function assessAction(
   facts: ActionFacts,
   context: PolicyContext,
 ): Verdict {
-  if (action.type === 'type' && facts.field?.secret) {
+  if (entersText(action, facts) && facts.field?.secret) {
     return {
       decision: 'block',
       kind: 'secret',
@@ -163,7 +132,12 @@ export function assessAction(
   }
 
   let verdict = ALLOW;
-  const named = activates(action) ? riskFromName(nameOf(facts.target)) : null;
+  // The name the model saw (the accessible name), or failing that the short one in messages.
+  // A box ticked in a form ("Subscribe to the newsletter") only sets a value; sending is checked.
+  const named =
+    activates(action) && !facts.formValue
+      ? (riskFromName(facts.name ?? '') ?? riskFromName(nameOf(facts.target)))
+      : null;
 
   if (facts.submit) {
     const form = facts.submit;
@@ -198,6 +172,23 @@ export function assessAction(
     }
   } else if (named) {
     verdict = { decision: 'confirm', ...named, details: [] };
+  }
+
+  if (verdict.decision === 'allow' && facts.pressed === 'paste') {
+    verdict = {
+      decision: 'confirm',
+      kind: 'data',
+      reason: 'This pastes whatever is on your clipboard into the page.',
+      details: [],
+    };
+  }
+  if (verdict.decision === 'allow' && sendsByShortcut(action) && !facts.submit?.search) {
+    verdict = {
+      decision: 'confirm',
+      kind: 'publish',
+      reason: 'Ctrl+Enter (or Cmd+Enter) often sends a message or a form.',
+      details: [],
+    };
   }
 
   if (verdict.decision === 'allow' && context.approval === 'every' && action.type !== 'scroll') {

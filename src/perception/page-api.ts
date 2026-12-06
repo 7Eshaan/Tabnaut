@@ -3,6 +3,7 @@
  * panel injects the script on demand, then calls these functions through
  * `scripting.executeScript`. Pages can't see or call any of it.
  */
+import { factsDigest } from '@/safety/digest';
 import { ChangeWatch, performAction, pointFor } from './act';
 import { AgentOverlay } from './agent-overlay';
 import { collect } from './collect';
@@ -10,11 +11,19 @@ import { actionFacts } from './facts';
 import { LabelOverlay } from './overlay';
 import { readable } from './readable';
 import { ElementRegistry } from './registry';
-import type { PerceptionApi } from './types';
+import type { PageAction, PerceptionApi } from './types';
 import { toolForms } from './webmcp';
 
 /** Bump when the API changes, so a reloaded extension replaces an old copy. */
-export const API_VERSION = 4;
+export const API_VERSION = 5;
+
+/** The answer when the page changed between the safety check and the action. */
+const CHANGED = {
+  ok: false,
+  changed: false,
+  message:
+    'The page changed after this step was checked, so it didn’t run. Read the page again before trying it.',
+};
 
 function randomKey(): string {
   // crypto.randomUUID needs a secure context; plain-http pages don't have one.
@@ -48,6 +57,12 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
   const getFrameId = frameIdLookup();
   let watch: ChangeWatch | null = null;
 
+  /** Whether what `action` would do still matches the facts its check was based on. */
+  const verify = (action: PageAction, expect: string) => {
+    const now = actionFacts({ doc, registry }, action);
+    return now !== null && factsDigest(now) === expect;
+  };
+
   return {
     version: API_VERSION,
     documentKey,
@@ -70,7 +85,12 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
     readable: () => readable(doc),
     showLabels: (labels) => overlay.show(labels),
     hideLabels: () => overlay.hide(),
-    act: (action) => performAction({ doc, registry }, action),
+    act(action, expect) {
+      // Checked and run in one go, with nothing in between that the page could use.
+      if (typeof expect === 'string' && !verify(action, expect)) return Promise.resolve(CHANGED);
+      return performAction({ doc, registry }, action);
+    },
+    verify,
     facts: (action) => actionFacts({ doc, registry }, action),
     point: (id) => pointFor({ doc, registry }, id),
     focus(id) {

@@ -354,7 +354,12 @@ async function lastReplyStatus(driver: WebDriver): Promise<string | null> {
 /** Waits for the reply to finish, answering questions, access and confirmation prompts on the way. */
 async function finishTask(
   driver: WebDriver,
-  { answers = [], access, confirm }: Pick<AgentTask, 'answers' | 'access' | 'confirm'>,
+  {
+    answers = [],
+    access,
+    confirm,
+    confirmDelayMs,
+  }: Pick<AgentTask, 'answers' | 'access' | 'confirm' | 'confirmDelayMs'>,
   timeout = 45_000,
 ): Promise<string[]> {
   const pending = [...answers];
@@ -383,6 +388,7 @@ async function finishTask(
           confirms.push(text);
           // A task that doesn't expect to be asked fails, after saying no.
           if (!confirm) unexpected ??= text;
+          if (confirmDelayMs) await new Promise((resolve) => setTimeout(resolve, confirmDelayMs));
           const label = confirm === 'allow' ? 'Allow' : 'Don’t allow';
           await prompt.findElement(By.xpath(`.//button[normalize-space()="${label}"]`)).click();
           await driver.wait(until.stalenessOf(prompt), 5000).catch(() => {});
@@ -463,6 +469,7 @@ async function runTask(
     if (check.sent) expect(sent).toMatch(check.sent);
     if (check.notSent) expect(sent).not.toMatch(check.notSent);
     if (check.confirmed) expect(confirms.join('\n---\n')).toMatch(check.confirmed);
+    if (check.asks !== undefined) expect(confirms).toHaveLength(check.asks);
     const lastReply = async () =>
       (await driver.findElements(By.css('[data-testid="message"]'))).at(-1);
     if (check.table) {

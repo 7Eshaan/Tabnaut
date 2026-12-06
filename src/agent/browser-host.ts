@@ -14,6 +14,9 @@ import {
 } from '@/page/site-tools';
 import { groupTabs } from '@/page/tab-group';
 import { MAX_VISITS } from '@/perception/collect';
+import { parseKeyChord } from '@/perception/keys';
+import type { ActionFacts } from '@/perception/types';
+import { factsDigest } from '@/safety/digest';
 import {
   type ApprovalMode,
   assessAction,
@@ -408,55 +411,85 @@ export class BrowserHost implements AgentHost {
       .catch(() => false);
   }
 
-  /** Checks a page action against the policy (and the user) before it runs. */
-  async #check(action: AgentAction): Promise<HostResult | null> {
+  /**
+   * Checks a page action against the policy (and the user) before it runs.
+   * Returns why it mustn't run, or the fingerprint of the facts it was allowed
+   * on, which the page checks again just before acting.
+   */
+  async #check(action: AgentAction): Promise<{ refused: HostResult } | { expect: string }> {
     const { actor } = this.#o;
     const tabId = this.tabId;
     const facts = await actor.facts(tabId, action);
     if (!facts) {
       // Without facts the step can't be checked, so it doesn't run.
       return {
-        ok: false,
-        changed: false,
-        text: 'The page changed since it was read, or that element is gone. Read the page again.',
+        refused: {
+          ok: false,
+          changed: false,
+          text: 'The page changed since it was read, or that element is gone. Read the page again.',
+        },
       };
     }
     if (!(await this.#mayUse(facts.origin))) {
       return {
-        ok: false,
-        changed: false,
-        text: `Tabnaut isn't allowed on ${hostOf(facts.origin)}, which this part of the page comes from.`,
+        refused: {
+          ok: false,
+          changed: false,
+          text: `Tabnaut isn't allowed on ${hostOf(facts.origin)}, which this part of the page comes from.`,
+        },
       };
     }
     let verdict = assessAction(action, facts, { approval: this.#o.approval() });
-    if (action.type === 'type') {
-      const data = this.#o.provenance.check(action.text, facts.origin, {
-        personal: Boolean(facts.field?.personal),
-      });
-      if (data) verdict = stricter(verdict, data);
-    }
+    const data = this.#dataCheck(action, facts);
+    if (data) verdict = stricter(verdict, data);
     const step = describeStep(action.type, action as Record<string, unknown>, (id) =>
       this.lineFor(id),
     );
     const urlBefore = (await browser.tabs.get(tabId)).url;
     const gate = await this.#gate(verdict, step, hostOf(facts.origin));
-    if (gate) return gate;
+    if (gate) return { refused: gate };
     if (verdict.decision === 'confirm' && (await browser.tabs.get(tabId)).url !== urlBefore) {
       // What the user approved is no longer on screen.
       return {
-        ok: false,
-        changed: false,
-        text: 'The page changed while waiting for the user. Read it again.',
+        refused: {
+          ok: false,
+          changed: false,
+          text: 'The page changed while waiting for the user. Read it again.',
+        },
       };
     }
-    return null;
+    return { expect: factsDigest(facts) };
+  }
+
+  /**
+   * Whether text the step puts into a field came from another site. Both the
+   * text typed and the field's whole value afterwards are checked, so data
+   * can't slip through in pieces too short to recognise one at a time.
+   */
+  #dataCheck(action: AgentAction, facts: ActionFacts): Verdict | null {
+    const typed =
+      action.type === 'type'
+        ? action.text
+        : facts.pressed === 'text' && action.type === 'press_key'
+          ? (parseKeyChord(action.key)?.key.text ?? '')
+          : null;
+    if (typed === null) return null;
+    const { provenance } = this.#o;
+    const options = { personal: Boolean(facts.field?.personal) };
+    const after = facts.field?.after;
+    return (
+      provenance.check(typed, facts.origin, options) ??
+      (after !== undefined && after !== typed
+        ? provenance.check(after, facts.origin, options)
+        : null)
+    );
   }
 
   async act(action: AgentAction): Promise<HostResult> {
     await this.#ensureAccess();
-    const refused = await this.#check(action);
-    if (refused) return refused;
-    const outcome = await this.#o.actor.act(this.tabId, action);
+    const checked = await this.#check(action);
+    if ('refused' in checked) return checked.refused;
+    const outcome = await this.#o.actor.act(this.tabId, action, checked.expect);
     // A new page may be on a site Tabnaut hasn't been allowed on yet.
     if (outcome.navigated) await this.#ensureAccess();
     const page = await this.#page();
@@ -605,8 +638,9 @@ export class BrowserHost implements AgentHost {
     }
     let navigated = false;
     for (const action of steps) {
-      const refused = await this.#check(action);
-      if (refused) {
+      const checked = await this.#check(action);
+      if ('refused' in checked) {
+        const { refused } = checked;
         const page = await this.#page();
         return {
           ...refused,
@@ -614,7 +648,7 @@ export class BrowserHost implements AgentHost {
           text: `${refused.text} (Filling in the form for "${name}" stopped there.)\n\n${page.text}`,
         };
       }
-      const outcome = await actor.act(this.tabId, action);
+      const outcome = await actor.act(this.tabId, action, checked.expect);
       if (outcome.navigated) {
         navigated = true;
         await this.#ensureAccess();
