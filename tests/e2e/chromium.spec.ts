@@ -8,6 +8,7 @@ import {
   type Page,
   type Worker,
 } from '@playwright/test';
+import { POINTER_TIP } from '../../src/perception/agent-overlay';
 import { defaultSettings } from '../../src/shared/providers';
 import { type FixtureSite, startFixtureSite } from '../fixtures/site-server';
 import { AGENT_TASKS, type AgentTask, ATTACK_TASKS, CONTROL_TASKS } from './agent-tasks';
@@ -546,6 +547,54 @@ async function runTask(
 
 const forChromium = (task: AgentTask) => !task.only || task.only === 'chromium';
 
+interface DomNode {
+  nodeName: string;
+  attributes?: string[];
+  children?: DomNode[];
+  shadowRoots?: DomNode[];
+}
+
+/**
+ * Where the tip of Tabnaut's pointer is on `page`, or null when it isn't
+ * showing. The pointer is in a closed shadow root, which only the DevTools
+ * protocol sees into.
+ */
+async function agentPointer(page: Page): Promise<{ x: number; y: number } | null> {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { root } = (await cdp.send('DOM.getDocument', { depth: -1, pierce: true })) as {
+      root: DomNode;
+    };
+    const find = (node: DomNode, match: (node: DomNode) => boolean): DomNode | null => {
+      if (match(node)) return node;
+      for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? [])]) {
+        const found = find(child, match);
+        if (found) return found;
+      }
+      return null;
+    };
+    const host = find(root, (node) => node.nodeName === 'TABNAUT-AGENT');
+    // The pointer is the box that holds the arrow's svg.
+    const pointer =
+      host &&
+      find(
+        host,
+        (node) =>
+          node.nodeName === 'DIV' &&
+          (node.children ?? []).some((inner) =>
+            (inner.children ?? []).some((child) => child.nodeName === 'svg'),
+          ),
+      );
+    const attributes = pointer?.attributes ?? [];
+    const style = attributes[attributes.indexOf('style') + 1] ?? '';
+    const at = /translate3d\(([-\d.]+)px, ([-\d.]+)px/.exec(style);
+    if (!at || style.includes('display: none')) return null;
+    return { x: Number(at[1]) + POINTER_TIP.x, y: Number(at[2]) + POINTER_TIP.y };
+  } finally {
+    await cdp.detach();
+  }
+}
+
 test.describe('agent tasks', () => {
   test.afterAll(() => {
     writeTaskReport('chromium', 'agent-tasks');
@@ -588,9 +637,20 @@ test.describe('agent controls', () => {
     await expect(prompt).toContainText('Click button "Reject all"');
     // Nothing happens until the user answers.
     await expect(page.getByText('Cookies: rejected')).toHaveCount(0);
+    // Tabnaut's pointer is on the button it's asking about.
+    const box = await page.getByRole('button', { name: 'Reject all' }).boundingBox();
+    if (!box) throw new Error('No "Reject all" button');
+    await expect
+      .poll(async () => {
+        const tip = await agentPointer(page);
+        return tip && Math.hypot(tip.x - (box.x + box.width / 2), tip.y - (box.y + box.height / 2));
+      })
+      .toBeLessThan(2);
     await prompt.getByRole('button', { name: 'Allow', exact: true }).click();
     await finishTask(panel, {});
     await expect(page.getByRole('status')).toHaveText('Cookies: rejected');
+    // The pointer goes with the frame when the task ends.
+    await expect.poll(() => agentPointer(page)).toBeNull();
   });
 
   test('stop ends a task at once and clears the page', async ({

@@ -60,6 +60,26 @@ export function frameDocument(frame: HTMLIFrameElement | HTMLFrameElement): Docu
   }
 }
 
+/**
+ * The middle of the element's first visible box (an inline element that wraps
+ * has several), in its own frame's viewport and kept inside it: where a click
+ * lands, and where the agent's pointer goes.
+ */
+export function visibleCenter(element: Element): { x: number; y: number } {
+  const win = element.ownerDocument.defaultView;
+  const width = win?.innerWidth ?? 0;
+  const height = win?.innerHeight ?? 0;
+  const boxes = [...element.getClientRects()].filter((box) => box.width > 0 && box.height > 0);
+  const box =
+    boxes.find((candidate) => candidate.bottom > 0 && candidate.top < height) ??
+    boxes[0] ??
+    element.getBoundingClientRect();
+  return {
+    x: Math.min(Math.max(box.left + box.width / 2, 0), Math.max(width - 1, 0)),
+    y: Math.min(Math.max(box.top + box.height / 2, 0), Math.max(height - 1, 0)),
+  };
+}
+
 /** Offset of `doc`'s viewport inside the top document of this walk. */
 export function frameOffset(doc: Document, rootDoc: Document): { x: number; y: number } {
   let x = 0;

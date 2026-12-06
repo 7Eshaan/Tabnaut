@@ -127,7 +127,7 @@ describe('page calls', () => {
     expect((document.getElementById('city') as HTMLInputElement).value).toBe('Nairobi');
     expect(requests()).toEqual(['facts', 'act']);
     const act = calls.at(-1)?.args?.[3] as Extract<PageRequest, { op: 'act' }>;
-    expect(act).toMatchObject({ highlight: 'type', leadMs: 250 });
+    expect(act).toMatchObject({ highlight: 'type', leadMs: 300 });
   });
 
   it('lists a document’s script tools once, until asked to look again', async () => {

@@ -19,8 +19,8 @@ export interface ActOutcome extends ActionResult {
   navigated: boolean;
 }
 
-/** How long to show the highlight before acting, so the user can follow along. */
-export const HIGHLIGHT_LEAD_MS = 250;
+/** How long to show the highlight and the pointer reaching the element before acting, so the user can follow along. */
+export const HIGHLIGHT_LEAD_MS = 300;
 const LOAD_TIMEOUT_MS = 20_000;
 /** An action that gets no answer from the page in this time has failed. */
 const ACTION_TIMEOUT_MS = 30_000;

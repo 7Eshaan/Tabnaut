@@ -155,8 +155,9 @@ step by step:
 
 - The panel lists each step as it happens (*Type "Ada" into textbox "Full name"*), with what came
   of it. Steps are numbered, and the list folds into a line such as *12 steps · 0:48* when the
-  task ends. The page shows a coloured frame while Tabnaut works and briefly highlights each
-  element before acting on it.
+  task ends. While Tabnaut works, the page has a softly glowing white frame, and a white pointer
+  with a dark outline moves to each element, outlines it and shows each click, so you can see
+  where Tabnaut is about to act. With reduced motion turned on, nothing moves.
 - **Pause** stops after the current step. **Take over** pauses and lets you use the page yourself;
   **Hand back** tells the model you changed things, so it reads the page again. **Stop** ends the
   task at once.

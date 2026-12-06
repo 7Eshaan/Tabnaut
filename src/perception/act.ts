@@ -11,7 +11,14 @@
  * `point`, `observe` and `settle` from here.
  */
 import { findModal, isSensitive } from './collect';
-import { deepActiveElement, frameOffset, shadowRootOf, squash, truncate } from './dom';
+import {
+  deepActiveElement,
+  frameOffset,
+  shadowRootOf,
+  squash,
+  truncate,
+  visibleCenter,
+} from './dom';
 import { chordLabel, type KeyChord, parseKeyChord } from './keys';
 import type { ElementRegistry } from './registry';
 import type { ActionResult, KeyEffect, PageAction, TargetPoint } from './types';
@@ -89,20 +96,18 @@ function inView(rect: DOMRect, win: Window): boolean {
   );
 }
 
-/** Scrolls the element into view if needed and returns a point on it, in its own frame. */
-function targetPoint(element: Element): TargetPoint {
+/** Scrolls the element to the middle of its frame's viewport, unless it's all in view already. */
+export function bringIntoView(element: Element): void {
   const win = element.ownerDocument.defaultView ?? window;
   if (!inView(element.getBoundingClientRect(), win)) {
     element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   }
-  // Inline elements that wrap lines have several boxes; use the first visible one.
-  const boxes = [...element.getClientRects()].filter((box) => box.width > 0 && box.height > 0);
-  const box =
-    boxes.find((candidate) => candidate.bottom > 0 && candidate.top < win.innerHeight) ??
-    boxes[0] ??
-    element.getBoundingClientRect();
-  const x = Math.min(Math.max(box.left + box.width / 2, 0), win.innerWidth - 1);
-  const y = Math.min(Math.max(box.top + box.height / 2, 0), win.innerHeight - 1);
+}
+
+/** Scrolls the element into view if needed and returns a point on it, in its own frame. */
+function targetPoint(element: Element): TargetPoint {
+  bringIntoView(element);
+  const { x, y } = visibleCenter(element);
   const point: TargetPoint = { x: Math.round(x), y: Math.round(y) };
 
   const hit = deepElementFromPoint(element.ownerDocument, x, y);

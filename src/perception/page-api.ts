@@ -4,7 +4,7 @@
  * `scripting.executeScript`. Pages can't see or call any of it.
  */
 import { factsDigest } from '@/safety/digest';
-import { ChangeWatch, performAction, pointFor } from './act';
+import { bringIntoView, ChangeWatch, performAction, pointFor } from './act';
 import { AgentOverlay } from './agent-overlay';
 import { collect } from './collect';
 import { actionFacts } from './facts';
@@ -18,6 +18,9 @@ import { toolForms } from './webmcp';
 export { API_VERSION };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Actions that press on their element, as a person would click it first: the pointer shows each press. */
+const PRESSES = new Set<PageAction['type']>(['click', 'type', 'select']);
 
 /** The answer when the page changed between the safety check and the action. */
 const CHANGED = {
@@ -87,11 +90,7 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
     readable: () => readable(doc),
     showLabels: (labels) => overlay.show(labels),
     hideLabels: () => overlay.hide(),
-    act(action, expect) {
-      // Checked and run in one go, with nothing in between that the page could use.
-      if (typeof expect === 'string' && !verify(action, expect)) return Promise.resolve(CHANGED);
-      return performAction({ doc, registry }, action);
-    },
+    act: (action, expect) => runAction(action, expect, false),
     verify,
     facts: (action) => actionFacts({ doc, registry }, action),
     point: (id) => pointFor({ doc, registry }, id),
@@ -136,11 +135,26 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
     run: (request) => run(request),
   };
 
-  /** Outlines the element the step is about, then gives the user a moment to see it. */
-  const lead = async (id: number | undefined, label?: string, ms = 0) => {
-    if (id === undefined || !label) return;
-    api.highlight(id, label);
-    if (ms > 0) await sleep(ms);
+  /** Checked and run in one go, with nothing in between that the page could use. */
+  function runAction(action: PageAction, expect: string | null | undefined, led: boolean) {
+    if (typeof expect === 'string' && !verify(action, expect)) return Promise.resolve(CHANGED);
+    if (led && PRESSES.has(action.type)) agentOverlay.press();
+    return performAction({ doc, registry }, action);
+  }
+
+  /**
+   * Brings the element the step is about into view, outlines it and moves the
+   * pointer to it, then gives the user a moment to see it. True when it did.
+   */
+  const lead = async (action: PageAction, label?: string, ms = 0): Promise<boolean> => {
+    if (action.id === undefined || !label) return false;
+    const element = registry.resolve(action.id);
+    if (!element) return false;
+    if (PRESSES.has(action.type)) bringIntoView(element);
+    agentOverlay.highlight(element, label);
+    const there = agentOverlay.pointTo(element);
+    if (ms > 0) await Promise.all([sleep(ms), there]);
+    return true;
   };
 
   async function prepare(
@@ -149,7 +163,7 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
     label?: string,
     ms?: number,
   ): Promise<Prepared> {
-    await lead(action.id, label, ms);
+    const led = await lead(action, label, ms);
     let point = null;
     if (action.id !== undefined) {
       point = api.point(action.id);
@@ -159,6 +173,8 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
     }
     // Checked, then watched from here, in the same turn as the input that follows.
     if (expect !== null && !verify(action, expect)) return { ready: false, reason: 'changed' };
+    // Trusted input clicks right after this answers.
+    if (led && action.type === 'click') agentOverlay.press();
     if (action.type === 'press_key' && action.id !== undefined) api.focus(action.id);
     api.observe(action.id);
     return { ready: true, point };
@@ -179,8 +195,8 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
       case 'facts':
         return api.facts(request.action);
       case 'act':
-        return lead(request.action.id, request.highlight, request.leadMs).then(() =>
-          api.act(request.action, request.expect),
+        return lead(request.action, request.highlight, request.leadMs).then((led) =>
+          runAction(request.action, request.expect, led),
         );
       case 'prepare':
         return prepare(request.action, request.expect, request.highlight, request.leadMs);

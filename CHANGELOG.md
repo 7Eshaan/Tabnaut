@@ -6,6 +6,16 @@ All notable changes to Tabnaut. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **A white frame and a pointer on the page.** While Tabnaut works, the page has a white frame
+  with a soft glow that breathes and two lights running round it, in place of the blue one; on
+  light pages the glow is a soft grey so it still shows. A white pointer with a dark outline moves
+  to each element before Tabnaut uses it and shows each click, so you can see where it acts. The
+  "Tabnaut is working" label is white, and highlights are white too (red still marks steps that
+  are hard to undo). Labels near the right edge stay on screen. With reduced motion turned on,
+  nothing moves.
+
 ## [0.4.0] - 2026-12-06
 
 Each task keeps to the sites you give it, a journal of tasks on your device, plans to review before

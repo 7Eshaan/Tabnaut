@@ -213,7 +213,8 @@ details you want used belong in your request.
 
 ### 6. You stay in control
 
-Every step shows in the panel's log and is highlighted on the page first. **Pause**, **Take over**
+Every step shows in the panel's log, and on the page Tabnaut's pointer moves to the element and
+outlines it first. **Pause**, **Take over**
 and **Stop** work at any time. A task stops after 30 steps, and a loop guard stops repeated or
 ineffective actions.
 
