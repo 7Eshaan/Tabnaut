@@ -40,7 +40,7 @@ function save(kind: 'csv' | 'md') {
         {#each table.rows as row, index (index)}
           <tr>
             {#each row as cell, at (at)}
-              <td>{cell}</td>
+              <td><span class="cell">{cell}</span></td>
             {/each}
           </tr>
         {/each}
@@ -86,13 +86,33 @@ table {
   font-variant-numeric: tabular-nums;
 }
 
+/*
+ * Words and numbers stay whole ("anywhere" would let a narrow column split
+ * 1071 into 10 and 71). A cell is at most 18rem wide, so a long link breaks
+ * there, and a table wider than the panel scrolls.
+ */
 th,
 td {
-  padding: var(--s-2) var(--s-3);
+  padding: var(--s-2);
   text-align: left;
   vertical-align: top;
   border-bottom: 1px solid var(--border);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+}
+
+th:first-child,
+td:first-child {
+  padding-left: var(--s-3);
+}
+
+th:last-child,
+td:last-child {
+  padding-right: var(--s-3);
+}
+
+.cell {
+  display: block;
+  max-width: 18rem;
 }
 
 th {

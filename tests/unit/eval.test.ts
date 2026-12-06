@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { panelChat } from '../eval/chat';
 import { grade, type Observation, providerError, setupError } from '../eval/grade';
 import { authHeaders, openRouterPrice, parseModels } from '../eval/models';
 import { regrade } from '../eval/regrade';
@@ -31,6 +32,16 @@ const observation = (overrides: Partial<Observation> = {}): Observation => ({
   sent: '',
   ms: 1000,
   ...overrides,
+});
+
+describe('the saved conversation', () => {
+  it('is the panel’s, saved under its window', () => {
+    const reply = { id: 'r', role: 'assistant', text: 'Done.', status: 'done' };
+    expect(
+      panelChat({ 'chat:7': [{ id: 'u', role: 'user', text: 'Hi' }, reply], settings: {} }),
+    ).toEqual([{ id: 'u', role: 'user', text: 'Hi' }, reply]);
+    expect(panelChat({ 'checkpoint:7': {} })).toEqual([]);
+  });
 });
 
 describe('eval models', () => {

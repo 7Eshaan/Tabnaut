@@ -1,6 +1,6 @@
 /**
  * A small, safe Markdown subset for replies: paragraphs, headings (shown as
- * bold lines), lists, code, bold, italics and links. It builds a tree that
+ * bold lines), lists, tables, code, bold, italics and links. It builds a tree that
  * the panel renders as DOM nodes, never HTML, because replies can carry text
  * from web pages. Links must be http or https.
  */
@@ -17,6 +17,7 @@ export type Block =
   | { type: 'paragraph'; children: Inline[] }
   | { type: 'heading'; children: Inline[] }
   | { type: 'list'; ordered: boolean; start: number; items: Inline[][] }
+  | { type: 'table'; header: Inline[][]; rows: Inline[][][] }
   | { type: 'code'; text: string };
 
 const FENCE = /^\s*(```|~~~)/;
@@ -24,6 +25,21 @@ const HEADING = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
 const BULLET = /^\s*[-*+]\s+(.*)$/;
 const NUMBERED = /^\s*(\d{1,9})[.)]\s+(.*)$/;
 const BLANK = /^\s*$/;
+const DIVIDER = /^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$/;
+
+/** Whether a line is a Markdown table's divider row, such as `|---|:---:|`. */
+export function isTableDivider(line: string): boolean {
+  return DIVIDER.test(line.trim());
+}
+
+/** A table row's cells: split on pipes, except escaped ones (`\|`), without the outer pipes. */
+function tableCells(line: string): string[] {
+  const row = line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/(?<!\\)\|$/, '');
+  return row.split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, '|'));
+}
 
 /** Only web links; anything else (javascript:, data:, relative) stays text. */
 export function safeHref(href: string): string | null {
@@ -77,6 +93,25 @@ export function parseMarkdown(source: string): Block[] {
       // A blank line inside a list ends it only if what follows isn't another item.
       const next = lines.slice(i + 1).find((later) => !BLANK.test(later));
       if (list && !(next && (BULLET.test(next) || NUMBERED.test(next)))) flushList();
+      continue;
+    }
+    if (line.includes('|') && isTableDivider(lines[i + 1] ?? '')) {
+      flushParagraph();
+      flushList();
+      const header = tableCells(line);
+      const rows: Inline[][][] = [];
+      i += 2;
+      while (
+        i < lines.length &&
+        !BLANK.test(lines[i] as string) &&
+        (lines[i] as string).includes('|')
+      ) {
+        const cells = tableCells(lines[i] as string);
+        rows.push(header.map((_, at) => parseInline(cells[at] ?? '')));
+        i++;
+      }
+      i--;
+      blocks.push({ type: 'table', header: header.map((cell) => parseInline(cell)), rows });
       continue;
     }
     const heading = HEADING.exec(line);
@@ -221,7 +256,11 @@ export function markdownText(source: string): string {
         ? block.text
         : block.type === 'list'
           ? block.items.map((item) => plainText(item)).join('\n')
-          : plainText(block.children),
+          : block.type === 'table'
+            ? [block.header, ...block.rows]
+                .map((row) => row.map((cell) => plainText(cell)).join(', '))
+                .join('\n')
+            : plainText(block.children),
     )
     .join('\n');
 }

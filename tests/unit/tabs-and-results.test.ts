@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { describeStep } from '@/agent/describe';
 import { TAB_LIMIT, TaskTabs } from '@/agent/task-tabs';
-import { normaliseTable } from '@/agent/tools';
+import { normaliseTable, withoutTextTables } from '@/agent/tools';
 import { defuse, exportName, toCsv, toMarkdown, toTsv } from '@/chat/export';
 import { addUsage, builtInPrice, callCost, formatUsage, NO_USAGE, pricingFor } from '@/llm/pricing';
 
@@ -85,6 +85,28 @@ describe('result tables', () => {
       ],
     });
     expect(normaliseTable({ columns: [], rows: [] })).toBeUndefined();
+  });
+
+  it('takes a copy of the table out of the summary, keeping the rest', () => {
+    const summary = [
+      'Compared the three projects:',
+      '',
+      '| Project | Stars |',
+      '|---------|:-----:|',
+      '| Svelte | 90.3k |',
+      '| React | 252.5k |',
+      '',
+      'React has the most stars.',
+    ].join('\n');
+    expect(withoutTextTables(summary)).toBe(
+      'Compared the three projects:\n\nReact has the most stars.',
+    );
+    // Without the outer pipes too.
+    expect(withoutTextTables('Here:\nA | B\n--- | ---\n| 1 | 2 |\nDone.')).toBe('Here:\nDone.');
+    // Pipes that aren't a table stay, and a summary that is only a table is kept.
+    expect(withoutTextTables('Prices are 1|2 apart.')).toBe('Prices are 1|2 apart.');
+    const only = '| A |\n|---|\n| 1 |';
+    expect(withoutTextTables(only)).toBe(only);
   });
 
   it('defuses spreadsheet formulas but leaves numbers alone', () => {

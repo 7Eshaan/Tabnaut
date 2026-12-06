@@ -39,6 +39,27 @@ const blocks = $derived(parseMarkdown(text));
       <p class="heading">{@render inline(block.children)}</p>
     {:else if block.type === 'code'}
       <pre><code>{block.text}</code></pre>
+    {:else if block.type === 'table'}
+      <div class="table">
+        <table>
+          <thead>
+            <tr>
+              {#each block.header as cell, at (at)}
+                <th scope="col"><span class="cell">{@render inline(cell)}</span></th>
+              {/each}
+            </tr>
+          </thead>
+          <tbody>
+            {#each block.rows as row, at (at)}
+              <tr>
+                {#each row as cell, column (column)}
+                  <td><span class="cell">{@render inline(cell)}</span></td>
+                {/each}
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
     {:else if block.ordered}
       <ol start={block.start}>
         {#each block.items as item, at (at)}
@@ -107,6 +128,45 @@ pre {
 pre code {
   padding: 0;
   background: none;
+}
+
+/* As in ResultTable: words and numbers stay whole, a cell is at most 18rem wide, and a table
+   wider than the panel scrolls. */
+.table {
+  margin: 0 0 var(--s-3);
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: var(--t-small);
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  padding: var(--s-1) var(--s-2);
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: break-word;
+}
+
+th {
+  background: var(--surface-2);
+  font-weight: 500;
+}
+
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.cell {
+  display: block;
+  max-width: 18rem;
 }
 
 strong {

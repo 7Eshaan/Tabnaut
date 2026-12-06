@@ -13,6 +13,7 @@ import firefox from 'selenium-webdriver/firefox.js';
 import type { ChatMessage } from '../../src/chat/types';
 import { GECKO_ID } from '../../src/shared/ids';
 import type { Settings } from '../../src/shared/providers';
+import { panelChat } from './chat';
 
 export type BrowserName = 'chromium' | 'firefox';
 
@@ -117,8 +118,11 @@ class ChromiumSession implements EvalSession {
   }
 
   async replyStatus() {
-    const reply = this.#ui.getByTestId('message').last();
-    return (await reply.count()) ? reply.getAttribute('data-status') : null;
+    // Read in one go: the last message is the user's (already "done") until the reply appears.
+    return this.#ui.evaluate(() => {
+      const last = [...document.querySelectorAll('[data-testid="message"]')].at(-1);
+      return last?.classList.contains('assistant') ? last.getAttribute('data-status') : null;
+    });
   }
 
   async prompt(): Promise<PanelPrompt | null> {
@@ -152,8 +156,8 @@ class ChromiumSession implements EvalSession {
   }
 
   async chat() {
-    const stored = await this.#worker.evaluate(() => browser.storage.session.get('chat'));
-    return (stored.chat ?? []) as ChatMessage[];
+    const stored = await this.#worker.evaluate(() => browser.storage.session.get(null));
+    return panelChat(stored);
   }
 
   async pageText(frame?: string) {
@@ -264,8 +268,13 @@ class FirefoxSession implements EvalSession {
   }
 
   async replyStatus() {
+    // Only Tabnaut's reply counts: until it appears, the last message is the user's.
     const replies = await this.#driver.findElements(By.css('[data-testid="message"]'));
-    return (await replies.at(-1)?.getAttribute('data-status')) ?? null;
+    const last = replies.at(-1);
+    if (!last || !((await last.getAttribute('class')) ?? '').split(/\s+/).includes('assistant')) {
+      return null;
+    }
+    return last.getAttribute('data-status');
   }
 
   async prompt(): Promise<PanelPrompt | null> {
@@ -297,9 +306,10 @@ class FirefoxSession implements EvalSession {
   }
 
   async chat() {
-    return this.#script<ChatMessage[]>(
-      "const [done] = arguments; browser.storage.session.get('chat').then((stored) => done(stored.chat || []));",
+    const stored = await this.#script<Record<string, unknown>>(
+      'const [done] = arguments; browser.storage.session.get(null).then(done);',
     );
+    return panelChat(stored);
   }
 
   async pageText(frame?: string) {

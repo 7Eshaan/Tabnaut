@@ -5,6 +5,7 @@
  */
 import { tool } from 'ai';
 import { z } from 'zod';
+import { isTableDivider } from '@/chat/markdown';
 import type { PageAction } from '@/perception/types';
 
 /** A page action with a page-wide element ID (from the snapshot). */
@@ -64,6 +65,32 @@ export function normaliseTable(table: ResultTable): ResultTable | undefined {
     .slice(0, TABLE_LIMITS.rows)
     .map((row) => columns.map((_, index) => clip(row[index])));
   return { columns, rows };
+}
+
+/**
+ * The summary without any Markdown table in it, for a summary that comes with
+ * a result table: the panel shows the table, so a copy written into the text
+ * would show twice, the second time as rows of pipes. A summary that is only
+ * a table stays as it is.
+ */
+export function withoutTextTables(summary: string): string {
+  const lines = summary.split('\n');
+  const keep = lines.map(() => true);
+  for (let at = 1; at < lines.length; at++) {
+    if (!isTableDivider(lines[at] ?? '')) continue;
+    // The header row, the divider, and the rows of pipes after them.
+    let start = at - 1;
+    if (!lines[start]?.includes('|')) continue;
+    let end = at + 1;
+    while (end < lines.length && lines[end]?.trim().startsWith('|')) end++;
+    for (; start < end; start++) keep[start] = false;
+  }
+  const text = lines
+    .filter((_, at) => keep[at])
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return text || summary;
 }
 
 /** Hooks the loop uses to pause, watch for loops and finish. */
@@ -303,9 +330,12 @@ export function agentTools(host: AgentHost, hooks: ToolHooks) {
     }),
     done: tool({
       description:
-        'Ends the task. Give a short summary for the user of what was done (or found), and whether the task succeeded. When the result is a list or a comparison, also give it as a table: the user can copy it into a spreadsheet or save it.',
+        'Ends the task. Give a short summary for the user of what was done (or found), and whether the task succeeded. The summary is the reply the user reads: when they asked for information, it gives the answer itself (the facts and numbers), not just that you found it, since text you wrote alongside your steps only shows in the step list. When the result is a list or a comparison, give it as a table instead (the user can copy it into a spreadsheet or save it), and keep the summary to a sentence or two about it, without repeating the table.',
       inputSchema: z.object({
-        summary: z.string().min(1),
+        summary: z
+          .string()
+          .min(1)
+          .describe('The reply the user reads, with the answer itself when they asked for one'),
         success: z.boolean(),
         table: z
           .object({
@@ -323,7 +353,12 @@ export function agentTools(host: AgentHost, hooks: ToolHooks) {
           .describe('Structured results, when there are several items to show'),
       }),
       execute: async (input) => {
-        hooks.finish(input.summary, input.success, input.table && normaliseTable(input.table));
+        const table = input.table && normaliseTable(input.table);
+        hooks.finish(
+          table ? withoutTextTables(input.summary) : input.summary,
+          input.success,
+          table,
+        );
         return 'Task finished.';
       },
     }),

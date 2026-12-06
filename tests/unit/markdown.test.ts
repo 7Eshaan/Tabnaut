@@ -30,6 +30,38 @@ describe('parseMarkdown', () => {
     });
     expect(list).toMatchObject({ items: [[{ type: 'text', text: 'An item that goes on' }]] });
   });
+
+  it('reads tables, with markup in cells, escaped pipes, and rows fitted to the header', () => {
+    const blocks = parseMarkdown(
+      [
+        'Key facts:',
+        '| Detail | Value |',
+        '|--------|:------|',
+        '| **Launch** | 25 December 2021 |',
+        '| Odds \\| ends | 1 | extra |',
+        '| Short |',
+        '',
+        'After.',
+      ].join('\n'),
+    );
+    expect(blocks.map((block) => block.type)).toEqual(['paragraph', 'table', 'paragraph']);
+    const table = blocks[1] as Extract<(typeof blocks)[number], { type: 'table' }>;
+    expect(table.header).toEqual([
+      [{ type: 'text', text: 'Detail' }],
+      [{ type: 'text', text: 'Value' }],
+    ]);
+    expect(table.rows).toEqual([
+      [
+        [{ type: 'strong', children: [{ type: 'text', text: 'Launch' }] }],
+        [{ type: 'text', text: '25 December 2021' }],
+      ],
+      [[{ type: 'text', text: 'Odds | ends' }], [{ type: 'text', text: '1' }]],
+      [[{ type: 'text', text: 'Short' }], []],
+    ]);
+    // A pipe in a sentence, without a divider under it, isn't a table.
+    expect(parseMarkdown('Either 1|2 works.').map((block) => block.type)).toEqual(['paragraph']);
+    expect(markdownText('| A | B |\n|---|---|\n| 1 | 2 |')).toBe('A, B\n1, 2');
+  });
 });
 
 describe('parseInline', () => {
