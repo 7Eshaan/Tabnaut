@@ -13,21 +13,25 @@
 ---
 
 <p align="center">
-  <img src="media/demo.gif" width="960" alt="Tabnaut comparing a pair of headphones across three shops: it opens each shop in its own tab, notes the price and battery life, and answers with a table.">
+  <img src="media/showcase/github-compare.gif" width="960" alt="Tabnaut on github.com, asked to compare Svelte, Vue and React: it reads the Svelte repository, opens Vue and React in new tabs while a white frame glows round the page, and answers with a table of stars and latest releases.">
 </p>
-<p align="center"><sub>Comparing a product across three shops in three tabs. Recorded on Tabnaut's test pages, with the model's steps replayed from a script so the demo is repeatable (<code>pnpm media</code>).</sub></p>
+<p align="center"><sub>A real run on github.com: comparing Svelte, Vue and React in three tabs, with a real model
+(Nemotron 3 Ultra) choosing every step. Nothing is scripted; waiting for the model is shortened.
+More <a href="#on-real-websites">on real websites</a>.</sub></p>
 
-> **Status: v0.4.0.** Tabnaut carries out tasks across several tabs: it reads pages, clicks, types,
+> **Status: v0.5.0.** Tabnaut carries out tasks across several tabs: it reads pages, clicks, types,
 > chooses options, scrolls, follows links, opens sites side by side, keeps notes of what it finds,
 > and returns results as a table you can copy or save. A task that went well can be saved as a
 > workflow and run again, without the model when the page hasn't changed, asking for new values
 > such as an email each time if you like. With **Plan first** on, it writes a short plan for you to
 > review and edit before it acts. Pages that offer tools to agents through WebMCP can be used
-> directly. Each task keeps to the sites you give it, every step shows as it goes, risky steps
-> wait for your OK (enforced in code), and a journal on your device records what each task did.
-> The prompt-injection tests run on every push, and an evaluation suite measures how well real
-> models do in both browsers; see the [results](#model-evaluation). Store listings are on their
-> way; until then, [install it from the release](#install).
+> directly. Each task keeps to the sites you give it, every step shows as it goes, with a white
+> frame round the page and a pointer where it acts, risky steps wait for your OK (enforced in
+> code), and a journal on your device records what each task did. It's been run on
+> [real websites](#on-real-websites) with a real model, the prompt-injection tests run on every
+> push, and an evaluation suite measures how well real models do in both browsers; see the
+> [results](#model-evaluation). Store listings are on their way; until then,
+> [install it from the release](#install).
 
 The name is *tab* + *astronaut*: an agent that explores and navigates your tabs for you.
 
@@ -52,6 +56,65 @@ The name is *tab* + *astronaut*: an agent that explores and navigates your tabs 
 - Works with the model of your choice. You bring your own API key (Anthropic, OpenAI, Google, or an
   OpenAI-compatible server such as Ollama or LM Studio for local models).
 - Keeps everything local: no backend, no accounts, no telemetry.
+
+## On real websites
+
+Seven everyday tasks on the live sites, with a real model choosing every step. Nothing is
+scripted or replayed: Tabnaut read each page, decided what to do and answered. Recorded on
+6 December 2026 in Chromium with Nemotron 3 Ultra (`nvidia/nemotron-3-ultra-550b-a55b`, through
+NVIDIA's API) by `pnpm showcase`. All seven passed their checks.
+
+| Task | Site | What Tabnaut did and answered | Steps | Time |
+|---|---|---|---|---|
+| Compare Svelte, Vue and React by stars and latest release, as a table ([GIF](media/showcase/github-compare.gif)) | GitHub | Read the Svelte repository and opened Vue and React in new tabs. A table: 90.3k, 55.3k and 252.5k stars; svelte@5.60.2, v3.5.47 and 19.3.1 | 3 | 31 s |
+| The top 5 stories, with points and comments ([screenshot](media/showcase/hacker-news-digest.png)) | Hacker News | A table of the page's first five stories, in order | 1 | 8 s |
+| When did the James Webb Space Telescope launch, on which rocket, and where does it orbit? ([GIF](media/showcase/wikipedia-search.gif)) | Wikipedia | Opened the article. 25 December 2021, on an Ariane 5 ECA+, in a halo orbit round the Sun–Earth L2 point | 2 | 28 s |
+| Seattle's forecast for tonight and tomorrow ([screenshot](media/showcase/weather-forecast.png)) | weather.gov | Typed the city into the search box and asked before sending it to forecast.weather.gov (allowed). Tonight cloudy, low 42°F; Sunday mostly cloudy, high 50°F | 5 | 22 s |
+| Since which versions do Firefox and Safari support CSS `:has()`? ([screenshot](media/showcase/mdn-support.png)) | MDN Web Docs | Read the compatibility table: Firefox 121, Safari 15.4 | 6 | 18 s |
+| When was Pride and Prejudice released there, and how often was it downloaded in the last 30 days? ([screenshot](media/showcase/gutenberg-book.png)) | Project Gutenberg | Found the book from the home page. June 1, 1998; 234,413 downloads | 2 | 17 s |
+| Order a large pizza with bacon and extra cheese for Ada Lovelace, with a phone, email, time and note, then submit ([GIF](media/showcase/pizza-order-form.gif)) | httpbin.org | Filled in eight fields and asked before submitting (allowed). The page that came back shows every value | 11 | 54 s |
+
+<p align="center">
+  <img src="media/showcase/pizza-order-form.gif" width="960" alt="Tabnaut filling in a pizza order form on httpbin.org: the pointer moves to each field, types the name, phone, email, time and note, ticks the size and toppings, then the panel asks 'Allow this step? This submits a form' before the order is sent, and the page that comes back lists every value.">
+</p>
+<p align="center"><sub>Filling in a form, and asking before sending it. The page that comes back shows the
+recording machine's IP address, which is covered.</sub></p>
+
+<details>
+<summary>Looking something up on Wikipedia (GIF)</summary>
+
+<p align="center">
+  <img src="media/showcase/wikipedia-search.gif" width="960" alt="Tabnaut on Wikipedia, asked about the James Webb Space Telescope: it opens the article and answers with the launch date, the rocket and the orbit.">
+</p>
+</details>
+
+How these were run and checked:
+
+- **Code checks every answer.** A reply must contain what a right answer has to (the launch
+  year, rocket and L2; Firefox 121 and Safari 15.4; the release year and a download count; a
+  temperature for tonight), a table must have the rows asked for, the Hacker News titles must be
+  the page's first five in order, and the page the order form returns must show every value.
+  Stars, stories and forecasts change, so the answers were also compared with the pages in the
+  screenshots.
+- **The same extension you install,** except that this build may read these seven sites without
+  asking, since automation can't click Chrome's permission prompt. Each task keeps to its site as
+  usual; the weather task also has forecast.weather.gov, where the forecasts are.
+- **A simulated user** answers the panel: it allows the steps Tabnaut asks about (sending the
+  weather search to another site, submitting the order), would decline new sites, and would
+  answer questions with "use your best judgement". None of the tasks asked one.
+- **Nothing is ordered:** httpbin.org is a public service for testing web requests, which shows
+  what it received.
+- **The model's key stays in a small proxy** on the recording machine, and the extension reaches
+  the model through it on `127.0.0.1`, so the panel calls the model "Local or compatible" and its
+  cost "free (local)".
+- **The GIFs shorten the waits** for the model, and hold the answer for a few seconds at the end.
+- **This is one run.** A model doesn't do a task the same way every time. To record them again,
+  with this model or another (written as for the [evaluation](#model-evaluation)), set its API
+  key in the environment and run:
+
+  ```bash
+  TABNAUT_SHOWCASE_MODEL=nvidia:nvidia/nemotron-3-ultra-550b-a55b pnpm showcase
+  ```
 
 ## Install
 
@@ -339,7 +402,8 @@ pnpm build:all
 | `pnpm eval:report <dirs…> [--publish]` | Combines eval runs into one report, and with `--publish` updates [EVALS.md](EVALS.md) and the table below |
 | `pnpm measure:pages` | Measures snapshots of a few live public sites against the token budget (needs the network) |
 | `pnpm icons` | Renders `src/assets/icon.svg` into the PNG icon sizes |
-| `pnpm media` | Records the demo GIF and store screenshots into `media/` (needs ffmpeg) |
+| `pnpm media` | Records the store screenshots and a scripted demo GIF into `media/` (needs ffmpeg) |
+| `pnpm showcase` | Records Tabnaut doing everyday tasks on real websites with a real model into `media/showcase/` (needs the model's API key in the environment, the network and ffmpeg; see [On real websites](#on-real-websites)) |
 
 Before running the e2e tests the first time, install Playwright's browsers with
 `pnpm exec playwright install chromium firefox`. The extension tests for Firefox use your
@@ -579,7 +643,8 @@ src/
   ui/                    shared theme and icons
   assets/                source artwork
 public/icon/             generated PNG icons
-media/                   the demo GIF, store screenshots and promo tile (pnpm media)
+media/                   store screenshots, promo tile and demo GIF (pnpm media), and the
+                         real-site runs in media/showcase/ (pnpm showcase)
 store/                   what to enter in the Chrome Web Store and Firefox Add-ons
 tests/
   unit/                  Vitest
@@ -588,6 +653,7 @@ tests/
   eval/                  the model evaluation: tasks, graders, the key-adding proxy, reports
   fixtures/site/         pages the page-reading, action and agent tests run against
   media/                 records the pictures in media/
+  showcase/              everyday tasks on real websites, run with a real model and recorded
   real-world/            opt-in measurements on live sites
 patches/                 a small security patch to Readability
 ```

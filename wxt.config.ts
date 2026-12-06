@@ -1,5 +1,6 @@
 import { defineConfig } from 'wxt';
 import { GECKO_ID } from './src/shared/ids';
+import { SHOWCASE_HOSTS } from './tests/showcase/tasks';
 
 // See https://wxt.dev/api/reference/wxt/interfaces/inlineconfig.html
 export default defineConfig({
@@ -75,6 +76,12 @@ export default defineConfig({
     // Media builds (`--mode media`, see tests/media) read the demo sites,
     // which a local proxy serves under readable .test names.
     ...(mode === 'media' ? { host_permissions: ['http://*.test/*'] } : {}),
+    // Showcase builds (`--mode showcase`, see tests/showcase) read the
+    // public sites of the everyday tasks recorded for the README, as if the
+    // user had allowed each one.
+    ...(mode === 'showcase'
+      ? { host_permissions: SHOWCASE_HOSTS.map((host) => `https://${host}/*`) }
+      : {}),
     action: {
       default_title: 'Open Tabnaut',
     },

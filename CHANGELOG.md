@@ -6,6 +6,18 @@ All notable changes to Tabnaut. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-06
+
+A white, softly glowing frame and a pointer that shows where Tabnaut acts, and Tabnaut doing
+everyday tasks on real websites, recorded with a real model, in the README.
+
+### Added
+
+- **Tested on real websites.** The README shows Tabnaut, with a real model, comparing projects on
+  GitHub, catching up on Hacker News, searching Wikipedia, checking a forecast on weather.gov,
+  reading browser support on MDN, finding a book on Project Gutenberg and sending a form, with
+  what each run did and how long it took. `pnpm showcase` records them again with any model.
+
 ### Changed
 
 - **A white frame and a pointer on the page.** While Tabnaut works, the page has a white frame
@@ -15,6 +27,20 @@ All notable changes to Tabnaut. The format follows
   "Tabnaut is working" label is white, and highlights are white too (red still marks steps that
   are hard to undo). Labels near the right edge stay on screen. With reduced motion turned on,
   nothing moves.
+
+### Fixed
+
+- When a task looked something up, the reply could say only that it had found it ("Provided
+  tonight's and tomorrow's forecast details"), with the answer itself hidden in the step list.
+  Tabnaut now tells the model that the summary is the reply you read, so it gives the answer.
+- A table written into a reply showed as rows of pipes. Replies now show Markdown tables as
+  tables, and when a reply also has a result table, a copy of it in the text is taken out so it
+  doesn't show twice.
+- Result tables in the panel no longer split words and numbers to fit a narrow column (1071
+  points showed as "10" over "71"). Words stay whole, a long link breaks, and a table wider than
+  the panel scrolls.
+- The model evaluation (`pnpm eval`) read the conversation under the key it had before each
+  window got its own chat, so every reply counted as missing. It reads the window's chat again.
 
 ## [0.4.0] - 2026-12-06
 
@@ -196,7 +222,8 @@ The first release, for Chrome 148+ and Firefox 140+.
   [EVALS.md](https://github.com/7Eshaan/Tabnaut/blob/main/EVALS.md).
 - A [privacy policy](https://github.com/7Eshaan/Tabnaut/blob/main/PRIVACY.md).
 
-[Unreleased]: https://github.com/7Eshaan/Tabnaut/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/7Eshaan/Tabnaut/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/7Eshaan/Tabnaut/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/7Eshaan/Tabnaut/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/7Eshaan/Tabnaut/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/7Eshaan/Tabnaut/compare/v0.2.1...v0.3.0

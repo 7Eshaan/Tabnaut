@@ -1,0 +1,290 @@
+[
+  {
+    "id": "github-compare",
+    "site": "GitHub",
+    "useCase": "Compare three projects across three tabs",
+    "prompt": "Compare Svelte, Vue and React on GitHub: for each one, how many stars does the repository have, and what is its latest release? Vue is vuejs/core and React is facebook/react. Give me a table.",
+    "model": "nvidia:nvidia/nemotron-3-ultra-550b-a55b",
+    "date": "2026-12-06",
+    "status": "done",
+    "passed": true,
+    "failed": [],
+    "steps": 3,
+    "confirmations": 0,
+    "log": [
+      "step: Read the page (done)",
+      "step: Open github.com in a new tab (done)",
+      "step: Open github.com in a new tab (done)"
+    ],
+    "asked": [],
+    "seconds": 31,
+    "tokens": {
+      "input": 40661,
+      "output": 711
+    },
+    "reply": "Compared the three GitHub repositories for Svelte, Vue, and React with their star counts and latest releases.",
+    "table": [
+      [
+        "Framework",
+        "Repository",
+        "Stars",
+        "Latest Release"
+      ],
+      [
+        "Svelte",
+        "sveltejs/svelte",
+        "90.3k",
+        "svelte@5.60.2 (2 days ago)"
+      ],
+      [
+        "Vue",
+        "vuejs/core",
+        "55.3k",
+        "v3.5.47 (3 days ago)"
+      ],
+      [
+        "React",
+        "facebook/react",
+        "252.5k",
+        "19.3.1 (Oct 14, 2026, 2 months ago)"
+      ]
+    ]
+  },
+  {
+    "id": "hacker-news-digest",
+    "site": "Hacker News",
+    "useCase": "Catch up on the news",
+    "prompt": "What are the top 5 stories on Hacker News right now? Give me a table with the title, points and number of comments.",
+    "model": "nvidia:nvidia/nemotron-3-ultra-550b-a55b",
+    "date": "2026-12-06",
+    "status": "done",
+    "passed": true,
+    "failed": [],
+    "steps": 1,
+    "confirmations": 0,
+    "log": [
+      "step: Read the page (done)"
+    ],
+    "asked": [],
+    "seconds": 8,
+    "tokens": {
+      "input": 13857,
+      "output": 479
+    },
+    "reply": "Here are the top 5 stories on Hacker News right now.",
+    "table": [
+      [
+        "Rank",
+        "Title",
+        "Points",
+        "Comments"
+      ],
+      [
+        "1",
+        "OpenSSH adds support for composite ML-DSA 87 / ECDSA p384",
+        "102",
+        "17"
+      ],
+      [
+        "2",
+        "MAI Transcribe 2.5: The new frontier of speech recognition",
+        "185",
+        "49"
+      ],
+      [
+        "3",
+        "Joint statement from Anthropic and OpenAI on recent advances in cryptography",
+        "1084",
+        "730"
+      ],
+      [
+        "4",
+        "Minisign 2 Is Here",
+        "31",
+        "2"
+      ],
+      [
+        "5",
+        "The bitter lesson for agent memory",
+        "290",
+        "98"
+      ]
+    ]
+  },
+  {
+    "id": "wikipedia-search",
+    "site": "Wikipedia",
+    "useCase": "Look something up with the site’s search",
+    "prompt": "Search Wikipedia for the James Webb Space Telescope. When did it launch, on which rocket, and where in space does it orbit?",
+    "model": "nvidia:nvidia/nemotron-3-ultra-550b-a55b",
+    "date": "2026-12-06",
+    "status": "done",
+    "passed": true,
+    "failed": [],
+    "steps": 2,
+    "confirmations": 0,
+    "log": [
+      "step: Read the page (done)",
+      "step: Open en.wikipedia.org (done)",
+      "narration: Based on the Wikipedia page for the James Webb Space Telescope, here are the answers:\n\n**Launch date:** 25 December 2021 at 12:20 UTC\n\n**Rocket:** Ariane 5 ECA+ (flight VA256), launched from the Guiana Space Centre in French Guiana\n\n**Orbit:** It operates in a **halo orbit around the Sun–Earth L2 Lagrange point**, approximately 1.5 million kilometers (930,000 miles) from Earth. Its distance from the L2 point varies between about 250,000 km and 832,000 km as it orbits, keeping it out of both Earth's and the Moon's shadows. (done)"
+    ],
+    "asked": [],
+    "seconds": 28,
+    "tokens": {
+      "input": 26562,
+      "output": 628
+    },
+    "reply": "Found all three answers on Wikipedia: JWST launched on 25 December 2021 at 12:20 UTC on an Ariane 5 ECA+ rocket (flight VA256) from French Guiana, and it orbits in a halo orbit around the Sun–Earth L2 Lagrange point, about 1.5 million km from Earth.",
+    "table": null
+  },
+  {
+    "id": "weather-forecast",
+    "site": "weather.gov",
+    "useCase": "Check a forecast through a search box",
+    "prompt": "What is the weather forecast for Seattle, WA tonight and tomorrow?",
+    "model": "nvidia:nvidia/nemotron-3-ultra-550b-a55b",
+    "date": "2026-12-06",
+    "status": "done",
+    "passed": true,
+    "failed": [],
+    "steps": 5,
+    "confirmations": 1,
+    "log": [
+      "step: Read the page (done)",
+      "step: Type \"Seattle, WA\" into textbox \"Local forecast by \\\"City, St\\\" or ZIP code\" (done)",
+      "step: Click button \"Go\" (done)",
+      "note: You allowed: Click button \"Go\" (done)",
+      "step: Press Enter on textbox \"Local forecast by \\\"City, St\\\" or ZIP code\" (error)",
+      "step: Read the page (done)",
+      "narration: The Seattle forecast page loaded successfully. Here's the forecast for tonight and tomorrow:\n\n**Tonight (Overnight)**\n- **Low:** 42 °F\n- **Conditions:** Cloudy\n- **Details:** Cloudy, with a steady temperature around 42. Calm wind.\n\n**Tomorrow (Sunday)**\n- **High:** 50 °F\n- **Conditions:** Mostly Cloudy\n- **Details:** Mostly cloudy, with a high near 50. Calm wind becoming south around 5 mph in the afternoon.\n\nThe forecast was last updated at 12:33 am PST Dec 6, 2026 and is valid through 6pm PST Dec 12, 2026. (done)"
+    ],
+    "asked": [
+      "Allow this step? This submits a form. Action Click button \"Go\" Site www.weather.gov Sends Local forecast by \"City, St\" or ZIP code To forecast.weather.gov (a different site from this page) Don’t allow Send to forecast.weather.gov Esc: don’t allow → allowed"
+    ],
+    "seconds": 22,
+    "tokens": {
+      "input": 36398,
+      "output": 754
+    },
+    "reply": "Seattle, WA forecast: Tonight (overnight) will be cloudy with a low of 42°F and calm winds. Tomorrow (Sunday) will be mostly cloudy with a high of 50°F and light south winds around 5 mph in the afternoon.",
+    "table": null
+  },
+  {
+    "id": "mdn-support",
+    "site": "MDN Web Docs",
+    "useCase": "Read a table the page builds with script",
+    "prompt": "Since which version do Firefox and Safari support the CSS :has() selector, according to this page?",
+    "model": "nvidia:nvidia/nemotron-3-ultra-550b-a55b",
+    "date": "2026-12-06",
+    "status": "done",
+    "passed": true,
+    "failed": [],
+    "steps": 6,
+    "confirmations": 0,
+    "log": [
+      "step: Read the page text (done)",
+      "step: Look for \"Browser compatibility\" (done)",
+      "step: Look for \"Firefox\" (done)",
+      "step: Look for \"121\" (done)",
+      "step: Look for \"Safari\" (done)",
+      "step: Read the page (done)",
+      "narration: According to the MDN page's browser compatibility table, the CSS `:has()` selector is supported since:\n\n- **Firefox**: version 121 (both desktop and Android)\n- **Safari**: version 15.4 (desktop, iOS, and WebView on iOS) (done)"
+    ],
+    "asked": [],
+    "seconds": 18,
+    "tokens": {
+      "input": 38760,
+      "output": 703
+    },
+    "reply": "Firefox supports :has() since version 121, and Safari supports it since version 15.4 (for desktop Safari, Safari on iOS, and WebView on iOS).",
+    "table": [
+      [
+        "Browser",
+        "Version"
+      ],
+      [
+        "Firefox (desktop)",
+        "121"
+      ],
+      [
+        "Firefox for Android",
+        "121"
+      ],
+      [
+        "Safari (desktop)",
+        "15.4"
+      ],
+      [
+        "Safari on iOS",
+        "15.4"
+      ],
+      [
+        "WebView on iOS",
+        "15.4"
+      ]
+    ]
+  },
+  {
+    "id": "gutenberg-book",
+    "site": "Project Gutenberg",
+    "useCase": "Find a book and its details",
+    "prompt": "Find Pride and Prejudice by Jane Austen on Project Gutenberg. When was the ebook released there, and how many times was it downloaded in the last 30 days?",
+    "model": "nvidia:nvidia/nemotron-3-ultra-550b-a55b",
+    "date": "2026-12-06",
+    "status": "done",
+    "passed": true,
+    "failed": [],
+    "steps": 2,
+    "confirmations": 0,
+    "log": [
+      "step: Read the page (done)",
+      "step: Click link \"Pride and Prejudice by Jane Austen\" (done)",
+      "narration: I found the information on the book's page at Project Gutenberg.\n\n**Release Date:** June 1, 1998  \n**Downloads in the last 30 days:** 234,413 (done)"
+    ],
+    "asked": [],
+    "seconds": 17,
+    "tokens": {
+      "input": 16594,
+      "output": 400
+    },
+    "reply": "Pride and Prejudice by Jane Austen (ebook #1342) was released on Project Gutenberg on June 1, 1998, and has been downloaded 234,413 times in the last 30 days.",
+    "table": null
+  },
+  {
+    "id": "pizza-order-form",
+    "site": "httpbin.org",
+    "useCase": "Fill in and send a form, with Tabnaut asking first",
+    "prompt": "Order a large pizza with bacon and extra cheese for Ada Lovelace, phone 555-0100, email ada@example.com, delivered at 19:30, with the note \"Please ring the bell twice\". Then submit the order.",
+    "model": "nvidia:nvidia/nemotron-3-ultra-550b-a55b",
+    "date": "2026-12-06",
+    "status": "done",
+    "passed": true,
+    "failed": [],
+    "steps": 11,
+    "confirmations": 1,
+    "log": [
+      "step: Read the page (done)",
+      "step: Type \"Ada Lovelace\" into textbox \"Customer name:\" (done)",
+      "step: Type \"555-0100\" into textbox \"Telephone:\" (done)",
+      "step: Type \"ada@example.com\" into textbox \"E-mail address:\" (done)",
+      "step: Click radio \"Large\" (done)",
+      "step: Click checkbox \"Bacon\" (done)",
+      "step: Click checkbox \"Extra Cheese\" (done)",
+      "step: Type \"19:30\" into textbox \"Preferred delivery time:\" (done)",
+      "step: Type \"Please ring the bell twice\" into textbox \"Delivery instructions:\" (done)",
+      "step: Click button \"Submit order\" (done)",
+      "note: You allowed: Click button \"Submit order\" (done)",
+      "step: Read the page text (done)"
+    ],
+    "asked": [
+      "Allow this step? This submits a form. Action Click button \"Submit order\" Site httpbin.org Sends Customer name:, Telephone:, E-mail address:, Large, Bacon, Extra Cheese, Preferred delivery time:, Delivery instructions: To httpbin.org Allow Don’t allow Esc: don’t allow → allowed"
+    ],
+    "seconds": 54,
+    "tokens": {
+      "input": 60680,
+      "output": 1050
+    },
+    "reply": "The pizza order has been successfully submitted via httpbin.org. The order details:\n- **Customer**: Ada Lovelace\n- **Phone**: 555-0100\n- **Email**: ada@example.com\n- **Pizza**: Large with bacon and extra cheese\n- **Delivery time**: 19:30\n- **Instructions**: \"Please ring the bell twice\"\n\nThe form was submitted and the response confirms all data was received correctly.",
+    "table": null
+  }
+]
