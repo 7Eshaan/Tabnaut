@@ -1,29 +1,14 @@
 <script lang="ts">
 import { onMount, tick } from 'svelte';
-import { BrowserHost } from '@/agent/browser-host';
-import {
-  type AgentCheckpoint,
-  type CheckpointEnd,
-  clearCheckpoint,
-  loadCheckpoint,
-  markCheckpoint,
-  saveCheckpoint,
-} from '@/agent/checkpoint';
-import { RunControl, type RunState } from '@/agent/control';
-import { describeStep } from '@/agent/describe';
-import { type AgentOutcome, MAX_STEPS, runAgent, type StepEvent } from '@/agent/loop';
-import { planNote, planTask, planTools } from '@/agent/plan';
+import { type AgentCheckpoint, clearCheckpoint, loadCheckpoint } from '@/agent/checkpoint';
+import { MAX_STEPS } from '@/agent/loop';
 import { CONTINUE_NOTE, RESUME_NOTE, RETRY_NOTE } from '@/agent/prompt';
 import icon from '@/assets/icon.svg';
 import { loadChat, saveChat } from '@/chat/chat-store';
-import { markdownText } from '@/chat/markdown';
 import type { ChatActivity, ChatMessage } from '@/chat/types';
-import { JournalRecorder } from '@/journal/recorder';
 import { clearJournal, loadIndex, watchJournal } from '@/journal/store';
 import type { JournalSummary } from '@/journal/types';
-import { createModel } from '@/llm/create-model';
-import { describeError } from '@/llm/errors';
-import { addUsage, formatUsage, NO_USAGE, pricingFor } from '@/llm/pricing';
+import { formatUsage } from '@/llm/pricing';
 import { PageActor } from '@/page/act-page';
 import { currentTab, panelWindowId, watchCurrentTab } from '@/page/current-tab';
 import { PageReader } from '@/page/read-page';
@@ -36,14 +21,22 @@ import {
 } from '@/page/site-access';
 import { SiteTools } from '@/page/site-tools';
 import { DebuggerInput, debuggerApi } from '@/page/trusted-input';
-import type { ConfirmRequest } from '@/safety/policy';
-import { Provenance } from '@/safety/provenance';
-import { type SiteSet, siteOf, sitesNote, unique, workflowSites } from '@/safety/task-sites';
+import {
+  idleView,
+  type RunOptions,
+  type RunPanel,
+  type RunView,
+  resumeState,
+  runTask,
+  tabsOf,
+} from '@/run/run-task';
+import { type SiteSet, siteOf, unique, workflowSites } from '@/safety/task-sites';
 import { isPingResponse, type PingRequest, type PingResponse } from '@/shared/messages';
 import {
   defaultSettings,
   PROVIDERS,
   RESOLVE_MESSAGES,
+  type ResolvedProvider,
   type ResolveResult,
   resolveProvider,
   type Settings,
@@ -52,8 +45,6 @@ import { loadSettings, saveSettings, watchSettings } from '@/shared/settings-sto
 import { clock } from '@/ui/clock';
 import Icon, { type IconName } from '@/ui/Icon.svelte';
 import { type FillInValues, withAsks, withValues } from '@/workflows/fill-in';
-import { WorkflowRecorder } from '@/workflows/record';
-import { runWorkflow } from '@/workflows/replay';
 import { deleteWorkflow, loadWorkflows, saveWorkflow, watchWorkflows } from '@/workflows/store';
 import type { Workflow } from '@/workflows/types';
 import Inspector from './Inspector.svelte';
@@ -72,17 +63,6 @@ type Status =
   | { state: 'connected'; info: PingResponse }
   | { state: 'error'; message: string };
 
-/** A prompt plus how to answer it. */
-type PendingPrompt =
-  | { kind: 'access'; host: string; url: string; resolve: (granted: boolean) => void }
-  | { kind: 'question'; question: string; resolve: (answer: string) => void; activity: string }
-  | {
-      kind: 'confirm';
-      request: ConfirmRequest;
-      resolve: (allowed: boolean) => void;
-      activity: string;
-    };
-
 const browserName = import.meta.env.BROWSER === 'firefox' ? 'firefox' : 'chrome';
 
 let status = $state<Status>({ state: 'checking' });
@@ -97,33 +77,18 @@ let showWorkflows = $state(false);
 let showJournal = $state(false);
 /** The journal's list of runs, newest first. */
 let journalRuns = $state<JournalSummary[]>([]);
-/** The run being recorded in this panel, while a task runs. */
-let activeJournal = $state<string | null>(null);
-/** Keeps the running task's journal record (ADR 0028). */
-let journal: JournalRecorder | null = null;
 let workflows = $state<Workflow[]>([]);
 /** The reply whose "Save as workflow" form is open. */
 let saving = $state<string | null>(null);
-let control = $state<RunControl | null>(null);
-let runState = $state<RunState>('running');
-let runStatus = $state('');
-/** When the running task started, for the elapsed time. */
-let runStartedAt = $state(0);
-/** When the running task last showed something (a step, a note, text). */
-let lastEventAt = $state(0);
+/** The running task, as `runTask` keeps it up to date: its controls, status, prompt and sites. */
+const run = $state<RunView>(idleView());
 /** Ticks every second while a task runs, for "still waiting" and the elapsed time. */
 let now = $state(Date.now());
-let runUsage = $state('');
-let pending = $state<PendingPrompt | null>(null);
 /** Sites the user added for tasks in this chat, besides the one each starts on (ADR 0027). */
 let extraSites = $state<string[]>([]);
 /** The user chose to let tasks use any site they allow. */
 let anySite = $state(false);
-/** The sites the running task may use (the user can add some while it runs). */
-let runSites = $state<SiteSet | null>(null);
 let interrupted = $state<AgentCheckpoint | null>(null);
-/** A plan waiting for the user: approve it (as edited) or turn it down. */
-let planReview = $state<{ resolve: (steps: string[] | null) => void } | null>(null);
 let composer = $state<HTMLTextAreaElement>();
 /** Read out by screen readers when it changes (a reply finished, a task ended). */
 let announcement = $state('');
@@ -150,24 +115,24 @@ const startSite = $derived(
   access.state === 'allowed' || access.state === 'needs-permission' ? siteOf(access.url) : null,
 );
 const nextSites: SiteSet = $derived(anySite ? 'any' : unique([startSite, ...extraSites]));
-const busy = $derived(control !== null);
-const answering = $derived(pending?.kind === 'question');
+const busy = $derived(run.control !== null);
+const answering = $derived(run.prompt?.kind === 'question');
 const canSend = $derived(input.trim() !== '' && (answering || (resolved.ok && !busy)));
 const prompt: AgentPrompt | null = $derived(
-  pending === null
+  run.prompt === null
     ? null
-    : pending.kind === 'access'
-      ? { kind: 'access', host: pending.host, url: pending.url }
-      : pending.kind === 'confirm'
-        ? { kind: 'confirm', request: pending.request }
-        : { kind: 'question', question: pending.question },
+    : run.prompt.kind === 'access'
+      ? { kind: 'access', host: run.prompt.host, url: run.prompt.url }
+      : run.prompt.kind === 'confirm'
+        ? { kind: 'confirm', request: run.prompt.request }
+        : { kind: 'question', question: run.prompt.question },
 );
 const browserLabel = { chrome: 'Chrome', firefox: 'Firefox' } as const;
-/** Saved workflows that start on the current tab's site, offered on the welcome screen. */
 /** The site the panel's tab is on, when it's a web page Tabnaut could work on. */
 const siteHost = $derived(
   access.state === 'allowed' || access.state === 'needs-permission' ? access.host : '',
 );
+/** Saved workflows that start on the current tab's site, offered on the welcome screen. */
 const siteWorkflows = $derived(
   siteHost ? workflows.filter((workflow) => hostOf(workflow.startUrl) === siteHost) : [],
 );
@@ -180,7 +145,7 @@ let badged: number[] = [];
 // A decision waiting while the panel is out of sight puts "!" on the toolbar
 // button, so the task doesn't look stuck.
 $effect(() => {
-  void showWaitingBadge(pending !== null && hidden);
+  void showWaitingBadge(run.prompt !== null && hidden);
 });
 
 async function showWaitingBadge(on: boolean) {
@@ -221,7 +186,7 @@ onMount(() => {
       windowId = id;
       messages = chat;
       void scrollToEnd();
-      if (!control) interrupted = checkpoint;
+      if (!run.control) interrupted = checkpoint;
     })
     .catch(() => undefined);
   void refreshAccess();
@@ -238,7 +203,7 @@ onMount(() => {
   };
   browser.tabs.onRemoved.addListener(forget);
   const ticker = setInterval(() => {
-    if (control) now = Date.now();
+    if (run.control) now = Date.now();
   }, 1000);
   const onVisibility = () => {
     hidden = document.hidden;
@@ -311,116 +276,27 @@ function cannotStart(error: string): ChatMessage {
   return { id: crypto.randomUUID(), role: 'assistant', text: '', status: 'error', error };
 }
 
-/** The first paragraph of a tool result: what happened, without the page. */
-function outcomeOf(output: string): string {
-  const first = output.split('\n\n')[0] ?? '';
-  if (first.startsWith('<page_content')) {
-    // Name the site that was read, so the log shows where the content came from.
-    const url = /^<page_content url="([^"]*)"/.exec(first)?.[1] ?? '';
-    let host = '';
-    try {
-      host = new URL(url).host;
-    } catch {
-      // No usable URL; show the size alone.
-    }
-    const size = `~${Math.ceil(output.length / 3.5).toLocaleString()} tokens`;
-    return host ? `${host} · ${size}` : size;
-  }
-  return first.length > 160 ? `${first.slice(0, 159)}…` : first;
-}
-
-function updateActivity(live: ChatMessage, event: StepEvent, host: BrowserHost) {
-  const list = live.activity ?? [];
-  const index = list.findIndex((item) => item.id === event.id);
-  const previous = index >= 0 ? list[index] : undefined;
-  let item: ChatActivity;
-  if (event.type === 'call') {
-    const label = describeStep(event.tool, event.input, (id) => host.lineFor(id));
-    item = {
-      id: event.id,
-      kind: event.tool === 'note' ? 'finding' : 'step',
-      tool: event.tool,
-      label,
-      status: 'running',
-      ...(event.tool === 'note' ? { note: String(event.input.text ?? '') } : {}),
-    };
-    if (!['done', 'ask_user', 'propose_plan', 'plan_progress'].includes(event.tool)) {
-      const steps = list.filter((entry) => entry.kind === 'step').length + 1;
-      runStatus = `Step ${steps} · ${label}`;
-    }
-  } else if (event.type === 'result') {
-    item = {
-      id: event.id,
-      kind: previous?.kind ?? 'step',
-      tool: event.tool,
-      label: previous?.label ?? event.tool,
-      status: event.ok ? 'done' : 'error',
-      detail: event.tool === 'done' ? undefined : outcomeOf(event.output),
-      ...(previous?.note ? { note: previous.note } : {}),
-    };
-    if (event.tool === 'ask_user') item = { ...item, ...(previous ?? {}), status: 'done' };
-  } else {
-    item = {
-      id: event.id,
-      tool: event.tool,
-      label: previous?.label ?? event.tool,
-      status: 'error',
-      detail: event.error instanceof Error ? event.error.message : String(event.error),
-    };
-  }
-  // The plan card shows these.
-  if (event.tool === 'done' || event.tool === 'propose_plan' || event.tool === 'plan_progress')
-    return;
-  if (index >= 0) list[index] = item;
-  else list.push(item);
-  live.activity = list;
-  journal?.saw(item.id);
-  lastEventAt = Date.now();
-  void scrollToEnd();
-}
-
-function addActivity(live: ChatMessage, item: ChatActivity) {
-  live.activity = [...(live.activity ?? []), item];
-  journal?.saw(item.id);
-  lastEventAt = Date.now();
-  void scrollToEnd();
-}
-
-interface StartOptions {
-  history: ChatMessage[];
-  task: string;
-  tabId: number;
-  /** The tab's address when the task was sent (where a saved workflow starts). */
-  startUrl?: string;
-  /** The sites the task may use; a resumed task keeps its own. */
-  sites?: SiteSet;
-  resume?: Pick<
-    AgentCheckpoint,
-    'messages' | 'steps' | 'tabs' | 'plan' | 'planProgress' | 'provenance' | 'sites'
-  > & {
-    /** Tabnaut's note on why it stopped, or the user's own message to continue with. */
-    next: { note: string } | { user: string };
-  };
-  /** Run this saved workflow instead of asking the model from the start. */
-  workflow?: Workflow;
-  /** The values the user filled in for the workflow (already in its steps). */
-  values?: FillInValues;
-}
-
 /**
  * Runs a task, one at a time per window: a second panel in the same window
- * can't start another that would share its saved state.
+ * can't start another that would share its saved state. Without `sites`, the
+ * task gets the sites the chips show now.
  */
-async function startRun(options: StartOptions) {
-  if (!resolved.ok || control) return;
+async function startRun(options: Omit<RunOptions, 'sites'> & { sites?: SiteSet }) {
+  if (!resolved.ok || run.control) return;
+  const provider = resolved.provider;
+  const start = async () => {
+    if (run.control) return;
+    interrupted = null;
+    await runTask({ ...options, sites: options.sites ?? nextSites }, panelFor(provider), run);
+  };
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
-  if (!locks || windowId === null) return runTask(options);
+  if (!locks || windowId === null) return start();
   const ran = await locks.request(
     `tabnaut-task:${windowId}`,
     { ifAvailable: true },
     async (lock) => {
       if (!lock) return false;
-      await runTask(options);
+      await start();
       return true;
     },
   );
@@ -435,376 +311,43 @@ async function startRun(options: StartOptions) {
   }
 }
 
-async function runTask({
-  history,
-  task,
-  tabId,
-  startUrl = '',
-  sites,
-  resume,
-  workflow,
-  values = {},
-}: StartOptions) {
-  if (!resolved.ok || control) return;
-  const provider = resolved.provider;
-  const modelLabel = `${PROVIDERS[provider.id].label} · ${provider.model}`;
-  const reply: ChatMessage = {
-    id: crypto.randomUUID(),
-    role: 'assistant',
-    text: '',
-    status: 'streaming',
-    model: workflow ? 'Saved workflow' : modelLabel,
-    activity: [],
-  };
-  // The cost meter: the user's price for this model, a built-in one, or free for local servers.
-  const pricing = pricingFor(provider, settings.providers[provider.id].price);
-  const local = pricing.kind === 'local';
-  reply.usage = { ...NO_USAGE, ...(local ? { local } : {}) };
-  messages = [...messages, reply];
-  // Update the reactive copy, not the plain object above.
-  const live = messages[messages.length - 1] as ChatMessage;
-  persistChat();
-  void scrollToEnd();
-  if (!resume) {
-    // A new task: fresh element IDs, and nothing left of an earlier task to resume.
-    reader.reset();
-    if (windowId !== null) await clearCheckpoint(windowId);
-  }
-
-  const run = new RunControl();
-  control = run;
-  runState = 'running';
-  runStatus = '';
-  runStartedAt = Date.now();
-  lastEventAt = runStartedAt;
-  runUsage = '';
-  interrupted = null;
-  runSites = resume?.sites ?? sites ?? nextSites;
-
-  // Where text came from: the user's own messages may go anywhere. A resumed
-  // task knows what it saw before, and earlier replies keep where their data came from.
-  const provenance = Provenance.restore(resume?.provenance);
-  for (const message of history) {
-    if (message.role === 'user') provenance.addUser(message.text);
-    for (const [origin, pieces] of Object.entries(message.sources ?? {})) {
-      provenance.addPage(origin, pieces.join('\n'));
-    }
-  }
-  for (const value of Object.values(values)) provenance.addUser(value);
-
-  /** Says once that progress isn't being saved, so closing the panel would lose the task. */
-  let warnedUnsaved = false;
-  const unsaved = (why: string) => {
-    if (warnedUnsaved) return;
-    warnedUnsaved = true;
-    addActivity(live, { id: crypto.randomUUID(), kind: 'note', label: why, status: 'done' });
-  };
-
-  // A new task's steps are recorded, so it can be saved as a workflow if it goes well.
-  const recorder = resume || workflow ? null : new WorkflowRecorder();
-
-  // The journal keeps a record of the run on this device, without fill-in values.
-  journal = settings.agent.journal
-    ? new JournalRecorder(
-        {
-          task,
-          sites: savedSites,
-          ...(workflow ? { workflow: workflow.name } : {}),
-          ...(resume ? { continued: true } : {}),
-          values,
-        },
-        () => live,
-      )
-    : null;
-  activeJournal = journal?.id ?? null;
-  void journal?.start();
-
-  const host = new BrowserHost({
-    tabId,
-    ...(resume?.tabs ? { tabs: resume.tabs } : {}),
+/** What `runTask` needs from the panel: its page tools, and how to show the task. */
+function panelFor(provider: ResolvedProvider): RunPanel {
+  return {
+    provider,
+    settings: () => settings,
+    windowId,
     browserName,
     reader,
     actor,
     siteTools,
-    control: run,
-    requestAccess: ({ host: siteHost, url }) => {
-      const activity = crypto.randomUUID();
-      addActivity(live, {
-        id: activity,
-        kind: 'note',
-        label: `Waiting for access to ${siteHost}`,
-        status: 'running',
-      });
-      journal?.mark(activity, 'access');
-      return new Promise<boolean>((resolve) => {
-        pending = {
-          kind: 'access',
-          host: siteHost,
-          url,
-          resolve: (granted) => {
-            const list = live.activity ?? [];
-            const last = list[list.length - 1];
-            if (last) {
-              last.status = granted ? 'done' : 'error';
-              last.label = granted ? `Allowed on ${siteHost}` : `Not allowed on ${siteHost}`;
-            }
-            journal?.changed();
-            resolve(granted);
-          },
-        };
-      });
+    trustedInput,
+    addReply: (reply) => {
+      messages = [...messages, reply];
+      return messages[messages.length - 1] as ChatMessage;
     },
-    approval: () => settings.agent.approval,
-    sites: () => runSites ?? 'any',
-    provenance,
-    confirm: (request) => {
-      const activity = crypto.randomUUID();
-      addActivity(live, {
-        id: activity,
-        kind: 'note',
-        label: `Asked you: ${request.step}`,
-        status: 'running',
-      });
-      journal?.mark(activity, 'confirm');
-      return new Promise<boolean>((resolve) => {
-        pending = { kind: 'confirm', request, resolve, activity };
-      });
+    persist: persistChat,
+    scroll: () => void scrollToEnd(),
+    announce: (text) => {
+      announcement = text;
     },
-    askUser: (question) => {
-      const activity = crypto.randomUUID();
-      addActivity(live, { id: activity, kind: 'question', label: question, status: 'running' });
-      return new Promise<string>((resolve) => {
-        pending = { kind: 'question', question, resolve, activity };
+    ended: (kept) => {
+      interrupted = kept;
+      // The composer was disabled during the run, so focus fell to the page: bring it back.
+      void tick().then(() => {
+        if (!document.activeElement || document.activeElement === document.body) composer?.focus();
       });
-    },
-  });
-  const stopWatching = run.onChange((state) => {
-    runState = state;
-    if (state !== 'stopped') void host.setPaused(state !== 'running');
-  });
-
-  const onStep = (event: StepEvent) => {
-    if (event.type === 'result') journal?.result(event.id, event.output);
-    updateActivity(live, event, host);
-    if (!recorder) return;
-    if (event.type === 'call') {
-      const label = describeStep(event.tool, event.input, (id) => host.lineFor(id));
-      recorder.call(event.id, event.tool, event.input, label, (id) => host.targetOf(id));
-    } else {
-      recorder.result(event.id, event.type === 'result' && event.ok);
-    }
-  };
-
-  // An approved plan the task follows, ticking steps off as it goes.
-  let followed: string[] | undefined = resume?.plan;
-  if (followed) {
-    live.plan = { steps: followed, state: 'running', progress: { ...resume?.planProgress } };
-  }
-  const onProgress = (step: number, state: 'done' | 'skipped') => {
-    if (live.plan) live.plan.progress = { ...live.plan.progress, [step]: state };
-  };
-
-  const events = {
-    onText: (delta: string) => {
-      live.text += delta;
-      lastEventAt = Date.now();
-      void scrollToEnd();
-    },
-    onNarration: (text: string) => {
-      if (live.text.endsWith(text)) live.text = live.text.slice(0, -text.length).trimEnd();
-      addActivity(live, {
-        id: crypto.randomUUID(),
-        kind: 'narration',
-        label: text.trim(),
-        status: 'done',
-      });
-    },
-    onStep,
-    onUsage: (usage: Parameters<typeof addUsage>[1]) => {
-      const total = addUsage(live.usage ?? NO_USAGE, usage, pricing);
-      live.usage = { ...total, ...(local ? { local } : {}) };
-      runUsage = formatUsage(total, local);
     },
   };
-
-  const agent = async (taskNote?: string) => {
-    live.model = modelLabel;
-    const plan = followed;
-    const notes = [
-      taskNote,
-      resume ? undefined : sitesNote(runSites ?? 'any'),
-      plan && !resume ? planNote(plan) : undefined,
-    ].filter(Boolean);
-    return runAgent({
-      model: await createModel(provider),
-      history,
-      host,
-      control: run,
-      ...(resume
-        ? { resume: { messages: resume.messages, steps: resume.steps, next: resume.next } }
-        : {}),
-      ...(notes.length ? { taskNote: notes.join('\n\n') } : {}),
-      ...(plan ? { extraTools: planTools(plan, onProgress) } : {}),
-      events: {
-        ...events,
-        onCheckpoint: async (saved, steps) => {
-          if (windowId === null) return;
-          const fits = await saveCheckpoint(
-            windowId,
-            {
-              tabId,
-              tabs: host.tabs,
-              task,
-              messages: saved,
-              steps,
-              sites: savedSites(),
-              ...(plan ? { plan, planProgress: $state.snapshot(live.plan?.progress) ?? {} } : {}),
-            },
-            provenance,
-          );
-          if (!fits) {
-            unsaved(
-              'This task is now too long to save, so it can’t be resumed if the panel closes.',
-            );
-          }
-        },
-        onCheckpointError: () =>
-          unsaved(
-            'Couldn’t save this task’s progress, so it can’t be resumed if the panel closes.',
-          ),
-      },
-    });
-  };
-
-  /** Plans first, waits for the user's review, then runs the approved plan. */
-  const planThenRun = async (): Promise<AgentOutcome> => {
-    const planned = await planTask({
-      model: await createModel(provider),
-      history,
-      host,
-      control: run,
-      events,
-    });
-    if (planned.status !== 'planned' || !planned.plan) return planned;
-    live.plan = { steps: planned.plan, state: 'review' };
-    live.text = '';
-    runStatus = 'Waiting for you to review the plan';
-    announcement = 'Tabnaut wrote a plan. Review it, then run it or cancel.';
-    void scrollToEnd();
-    const approved = await new Promise<string[] | null>((resolve) => {
-      planReview = { resolve };
-      run.signal.addEventListener('abort', () => resolve(null), { once: true });
-    });
-    planReview = null;
-    if (run.signal.aborted) throw run.signal.reason ?? new Error('Stopped');
-    if (!approved) {
-      live.plan.state = 'cancelled';
-      return {
-        status: 'answered',
-        text: 'Plan cancelled. Nothing was done on the page.',
-        steps: planned.steps,
-      };
-    }
-    followed = approved;
-    live.plan = { steps: approved, state: 'running', progress: {} };
-    runStatus = '';
-    return agent();
-  };
-
-  /** Set when the task stopped short: its checkpoint is kept, to retry or continue. */
-  let ended: CheckpointEnd | null = null;
-  try {
-    const outcome = workflow
-      ? await runWorkflow({ workflow, host, control: run, onStep, runModel: agent, values })
-      : settings.agent.planFirst && !resume
-        ? await planThenRun()
-        : await agent();
-    live.text = outcome.text;
-    if (outcome.table) live.table = outcome.table;
-    live.status = 'done';
-    if (
-      outcome.status === 'step-limit' ||
-      outcome.status === 'stuck' ||
-      outcome.status === 'empty'
-    ) {
-      live.outcome = outcome.status;
-      ended = outcome.status;
-    } else if (outcome.success === false) live.outcome = 'failed';
-    // Data in the reply keeps where it came from, for later tasks in this chat.
-    const said = [live.text, ...(live.table?.rows.flat() ?? [])].join('\n');
-    const sources = provenance.sourcesOf(said);
-    if (Object.keys(sources).length) live.sources = sources;
-    if (recorder && !live.outcome && live.plan?.state !== 'cancelled') {
-      const answered = outcome.status === 'answered' || Boolean(outcome.table);
-      const draft = recorder.draft(task, startUrl, answered);
-      if (draft) {
-        // A workflow keeps the task's sites, or for a task on any site, the ones it used.
-        const used = savedSites();
-        live.draft = { ...draft, sites: used === 'any' ? host.visitedSites : used };
-      }
-    }
-  } catch (error) {
-    if (run.signal.aborted) {
-      live.status = 'stopped';
-    } else {
-      live.status = 'error';
-      live.error = describeError(error, provider);
-      // Retrying can't help when every tab the task used is gone.
-      if (!(error as { endsRun?: boolean } | null)?.endsRun) ended = 'error';
-    }
-  } finally {
-    stopWatching();
-    control = null;
-    pending = null;
-    planReview = null;
-    // A plan never approved (the task stopped or failed while it waited) wasn't run.
-    if (live.plan?.state === 'review') live.plan.state = 'cancelled';
-    runStatus = '';
-    runUsage = '';
-    // Steps cut short by a stop or an error never finished.
-    for (const item of live.activity ?? []) if (item.status === 'running') item.status = 'stopped';
-    live.ms = (live.ms ?? 0) + Date.now() - runStartedAt;
-    // The final record, with the task's sites before they're cleared.
-    const record = journal;
-    journal = null;
-    activeJournal = null;
-    void record?.end();
-    runSites = null;
-    announcement = replyAnnouncement(live);
-    // The answer, a result table and "Save as workflow" arrive last: show them.
-    void scrollToEnd();
-    // The composer was disabled during the run, so focus fell to the page: bring it back.
-    void tick().then(() => {
-      if (!document.activeElement || document.activeElement === document.body) composer?.focus();
-    });
-    if (windowId !== null) {
-      if (ended) {
-        await markCheckpoint(windowId, ended);
-        interrupted = await loadCheckpoint(windowId);
-      } else {
-        await clearCheckpoint(windowId);
-      }
-    }
-    await host.end();
-    for (const tab of host.tabs.tabs) await trustedInput?.release(tab.id);
-    persistChat();
-  }
 }
 
 async function send() {
   const text = input.trim();
   if (!text) return;
-  if (pending?.kind === 'question') {
-    const question = pending;
-    pending = null;
+  if (run.prompt?.kind === 'question') {
+    const question = run.prompt;
+    run.prompt = null;
     input = '';
-    const live = messages[messages.length - 1];
-    const item = live?.activity?.find((entry) => entry.id === question.activity);
-    if (item) {
-      item.status = 'done';
-      item.detail = `You: ${text}`;
-    }
-    journal?.changed();
     question.resolve(text);
     return;
   }
@@ -845,33 +388,12 @@ async function send() {
 
 const NO_TAB = 'There’s no web page in this tab for Tabnaut to work on. Open one, then try again.';
 
-/** The browser tabs a saved task uses. */
-function tabsOf(checkpoint: AgentCheckpoint): number[] {
-  return checkpoint.tabs?.tabs.map((tab) => tab.id) ?? [checkpoint.tabId];
-}
-
-/** What a run needs from a checkpoint to pick the task up again. */
-function resumeState(checkpoint: AgentCheckpoint) {
-  return {
-    messages: checkpoint.messages,
-    steps: checkpoint.steps,
-    ...(checkpoint.tabs ? { tabs: checkpoint.tabs } : {}),
-    ...(checkpoint.plan ? { plan: checkpoint.plan, planProgress: checkpoint.planProgress } : {}),
-    ...(checkpoint.provenance ? { provenance: checkpoint.provenance } : {}),
-    ...(checkpoint.sites ? { sites: checkpoint.sites } : {}),
-  };
-}
-
-/** The running task's sites, as plain data to save. */
-function savedSites(): string[] | 'any' {
-  const sites = $state.snapshot(runSites) ?? 'any';
-  return sites === 'any' ? 'any' : [...sites];
-}
-
 /** Adds a site for tasks in this chat, and to the running task if there is one. */
 function addSite(site: string) {
   if (site !== startSite && !extraSites.includes(site)) extraSites = [...extraSites, site];
-  if (runSites && runSites !== 'any' && !runSites.includes(site)) runSites = [...runSites, site];
+  if (run.sites && run.sites !== 'any' && !run.sites.includes(site)) {
+    run.sites = [...run.sites, site];
+  }
   announcement = `Added ${site} to the sites tasks can use.`;
 }
 
@@ -991,50 +513,43 @@ function interruptedCard(checkpoint: AgentCheckpoint): { text: string; action: s
 }
 
 function allowForTask() {
-  if (pending?.kind !== 'access') return;
-  const request = pending;
+  if (run.prompt?.kind !== 'access') return;
+  const request = run.prompt;
   // No await before this call: Firefox only prompts during the click.
   void requestSiteAccess(request.url).then((granted) => {
-    pending = null;
+    run.prompt = null;
     request.resolve(granted);
     void refreshAccess();
   });
 }
 
 function denyForTask() {
-  if (pending?.kind !== 'access') return;
-  const request = pending;
-  pending = null;
+  if (run.prompt?.kind !== 'access') return;
+  const request = run.prompt;
+  run.prompt = null;
   request.resolve(false);
 }
 
 function answerConfirm(allowed: boolean) {
-  if (pending?.kind !== 'confirm') return;
-  const request = pending;
-  pending = null;
-  const live = messages[messages.length - 1];
-  const item = live?.activity?.find((entry) => entry.id === request.activity);
-  if (item) {
-    item.status = allowed ? 'done' : 'error';
-    item.label = `${allowed ? 'You allowed' : 'You didn’t allow'}: ${request.request.step}`;
-  }
-  journal?.changed();
+  if (run.prompt?.kind !== 'confirm') return;
+  const request = run.prompt;
+  run.prompt = null;
   request.resolve(allowed);
 }
 
 function stop() {
-  control?.stop();
+  run.control?.stop();
 }
 
 function approvePlan(steps: string[]) {
-  const review = planReview;
-  planReview = null;
+  const review = run.planReview;
+  run.planReview = null;
   review?.resolve(steps);
 }
 
 function cancelPlan() {
-  const review = planReview;
-  planReview = null;
+  const review = run.planReview;
+  run.planReview = null;
   review?.resolve(null);
 }
 
@@ -1045,15 +560,6 @@ function togglePlanFirst() {
   void saveSettings(next);
 }
 
-/** What a screen reader hears when a run ends: the reply's start, or what went wrong. */
-function replyAnnouncement(message: ChatMessage): string {
-  if (message.status === 'error') return `Tabnaut stopped with an error: ${message.error ?? ''}`;
-  if (message.status === 'stopped') return 'Tabnaut stopped.';
-  const plain = markdownText(message.text);
-  const text = plain.length > 300 ? `${plain.slice(0, 300)}…` : plain;
-  return `Tabnaut replied: ${text}`;
-}
-
 // A question waits for an answer in the composer, so put the cursor there.
 $effect(() => {
   if (answering) void tick().then(() => composer?.focus());
@@ -1062,8 +568,8 @@ $effect(() => {
 /** Escape declines what the task is waiting on, or stops the task. */
 function onWindowKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape' || event.defaultPrevented || inspecting) return;
-  if (pending?.kind === 'confirm') answerConfirm(false);
-  else if (pending?.kind === 'access') denyForTask();
+  if (run.prompt?.kind === 'confirm') answerConfirm(false);
+  else if (run.prompt?.kind === 'access') denyForTask();
   else if (busy) stop();
   else return;
   event.preventDefault();
@@ -1135,8 +641,8 @@ function logSummary(message: ChatMessage): string {
 function waitingText(message: ChatMessage): string | null {
   if (message.status !== 'streaming' || message.text || message.plan?.state === 'review')
     return null;
-  if (pending || message.activity?.some((item) => item.status === 'running')) return null;
-  if (now - lastEventAt > 5000 && resolved.ok) {
+  if (run.prompt || message.activity?.some((item) => item.status === 'running')) return null;
+  if (now - run.lastEventAt > 5000 && resolved.ok) {
     return `Still waiting for ${PROVIDERS[resolved.provider.id].label}…`;
   }
   return 'Waiting for the model…';
@@ -1238,7 +744,7 @@ const OUTCOME_TAGS = {
     {:else if showJournal}
       <Journal
         runs={journalRuns}
-        active={activeJournal}
+        active={run.journal}
         keeping={settings.agent.journal}
         onclear={clearJournal}
         onclose={() => (showJournal = false)}
@@ -1405,16 +911,16 @@ const OUTCOME_TAGS = {
   </main>
 
   <footer class="composer">
-    {#if control}
+    {#if run.control}
       <RunBar
-        state={runState}
-        status={runStatus}
-        startedAt={runStartedAt}
+        state={run.state}
+        status={run.status}
+        startedAt={run.startedAt}
         {prompt}
-        onpause={() => control?.pause()}
-        onresume={() => control?.resume()}
-        ontakeover={() => control?.takeOver()}
-        usage={runUsage}
+        onpause={() => run.control?.pause()}
+        onresume={() => run.control?.resume()}
+        ontakeover={() => run.control?.takeOver()}
+        usage={run.usage}
         onstop={stop}
         onallow={allowForTask}
         ondeny={denyForTask}
@@ -1437,7 +943,7 @@ const OUTCOME_TAGS = {
     {/if}
     <SiteBar {access} onallow={allowSite} />
     <TaskSites
-      sites={runSites ?? nextSites}
+      sites={run.sites ?? nextSites}
       start={startSite}
       {busy}
       onadd={addSite}

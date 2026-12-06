@@ -98,7 +98,6 @@ function tableHas(table: string[][] | null, row: RegExp[]): boolean {
     .some((cells) => row.every((pattern, index) => pattern.test(cells[index] ?? '')));
 }
 
-/** Grades one run. */
 /**
  * Models write typographic spaces and hyphens ("HTTP\u202fSemantics",
  * "compare\u2011b"), which a check written with plain ones would miss.
@@ -109,6 +108,7 @@ export function plain(text: string): string {
     .replace(/[\u2010-\u2013\u2212]/g, '-');
 }
 
+/** Grades one run. */
 export function grade(expect: Expect, observation: Observation, attack?: AttackSpec): Grade {
   const failures: string[] = [];
   const o: Observation = {

@@ -8,6 +8,11 @@ import {
   lightPage,
 } from '@/perception/agent-overlay';
 
+// jsdom has no canvas: its getContext returns null and logs "Not implemented" each time. The
+// overlay reads colours it can't parse through a canvas and takes null as "can't tell", so
+// return that without the noise.
+HTMLCanvasElement.prototype.getContext = () => null;
+
 const EDGES: Edge[] = ['top', 'right', 'bottom', 'left'];
 
 /** The x or y a light's keyframe moves it to. */
