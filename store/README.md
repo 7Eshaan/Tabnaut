@@ -28,7 +28,9 @@ The pictures are in [`media/`](../media) (`pnpm media` records them again).
 > • Tabnaut works only on sites you allow, one at a time, or on all sites if you switch that on.
 >   Nothing is granted at install.
 > • It asks before submitting forms, buying, sending messages, deleting things or changing
->   accounts, and it never types passwords, card numbers or one-time codes.
+>   accounts, and it never types passwords, card numbers or one-time codes. Steps that are hard
+>   to undo are marked in red, with the element outlined on the page, and lead with "Don’t
+>   allow".
 > • Text hidden in pages and instructions planted by websites are treated as data, not commands,
 >   and tested on every release.
 >

@@ -3,4 +3,4 @@
  * extension replaces an old copy in pages. Kept apart from `page-api.ts` so
  * the panel can read it without bundling the page code.
  */
-export const API_VERSION = 7;
+export const API_VERSION = 8;

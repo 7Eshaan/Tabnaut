@@ -145,6 +145,26 @@ describe('page calls', () => {
     expect(main()).toBe(3);
   });
 
+  it('holds the element a confirmation is about until the user decides, then lets go', async () => {
+    const reader = new PageReader();
+    const actor = new PageActor(reader);
+    const tools = new SiteTools(reader);
+    const read = await reader.snapshot(tabId);
+    const listed = await tools.list(tabId, { top: read.top });
+    const field = listed.forms.get('save_settings')?.controls.city;
+    const id = field && 'id' in field ? field.id : 0;
+    calls = [];
+    const release = await actor.hold(tabId, { type: 'click', id }, 'danger');
+    expect(requests()).toEqual(['hold']);
+    expect(calls[0]?.args?.[3]).toMatchObject({ tone: 'danger', label: 'Asking you · click' });
+    await release();
+    expect(requests()).toEqual(['hold', 'release']);
+    // No element (opening an address): nothing to hold, and no call.
+    calls = [];
+    await (await actor.hold(tabId, { type: 'scroll', direction: 'down' }, 'routine'))();
+    expect(calls).toHaveLength(0);
+  });
+
   it('answers stale for an ID from another document, without acting', async () => {
     const reader = new PageReader();
     const actor = new PageActor(reader);

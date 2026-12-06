@@ -280,6 +280,38 @@ export class PageActor {
     };
   }
 
+  /**
+   * Keeps the element `action` is about outlined while the user decides on a
+   * confirmation. Returns what removes it; nothing happens when the action
+   * has no element or the page doesn't answer.
+   */
+  async hold(
+    tabId: number,
+    action: PageAction,
+    tone: 'routine' | 'danger',
+  ): Promise<() => Promise<void>> {
+    const none = async () => {};
+    const ref = action.id === undefined ? undefined : this.#reader.resolve(tabId, action.id);
+    if (!ref) return none;
+    const label = `Asking you · ${VERBS[action.type]}`;
+    try {
+      const held = await this.#reader.callFrame<boolean>(
+        tabId,
+        ref.frameId,
+        { op: 'hold', id: ref.localId, label, tone },
+        { key: ref.documentKey },
+      );
+      if (!held || held.stale || !held.value) return none;
+    } catch {
+      return none;
+    }
+    return async () => {
+      await this.#reader
+        .callFrame(tabId, ref.frameId, { op: 'release' }, { inject: false })
+        .catch(() => null);
+    };
+  }
+
   /** Shows (or hides) the "Tabnaut is working" frame on the tab's page. */
   async working(tabId: number, state: FrameState): Promise<void> {
     await this.#reader.setFrame(tabId, state);

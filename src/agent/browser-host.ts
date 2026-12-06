@@ -16,6 +16,7 @@ import { groupTabs } from '@/page/tab-group';
 import { MAX_VISITS } from '@/perception/collect';
 import { parseKeyChord } from '@/perception/keys';
 import type { ActionFacts } from '@/perception/types';
+import { confirmView } from '@/safety/confirm-view';
 import { factsDigest } from '@/safety/digest';
 import {
   type ApprovalMode,
@@ -396,22 +397,35 @@ export class BrowserHost implements AgentHost {
    * Applies a verdict: goes ahead, refuses, or asks the user. Returns a tool
    * result when the step must not run, or null when it may.
    */
-  async #gate(verdict: Verdict, step: string, site: string): Promise<HostResult | null> {
+  async #gate(
+    verdict: Verdict,
+    step: string,
+    site: string,
+    hold?: (tone: 'routine' | 'danger') => Promise<() => Promise<void>>,
+  ): Promise<HostResult | null> {
     if (verdict.decision === 'allow') return null;
     if (verdict.decision === 'block') {
       return { ok: false, changed: false, text: `Refused: ${verdict.reason}` };
     }
     const key = `${step}@${site}`;
     if (this.#declined.has(key)) return declined(step, true);
-    const allowed = await this.#o.control.race(
-      this.#o.confirm({
-        step,
-        site,
-        kind: verdict.kind ?? 'submit',
-        reason: verdict.reason,
-        details: verdict.details,
-      }),
-    );
+    const request: ConfirmRequest = {
+      step,
+      site,
+      kind: verdict.kind ?? 'submit',
+      reason: verdict.reason,
+      details: verdict.details,
+    };
+    // The element stays outlined on the page until the user decides.
+    const release = hold
+      ? await hold(confirmView(request).tier === 'consequential' ? 'danger' : 'routine')
+      : null;
+    let allowed: boolean;
+    try {
+      allowed = await this.#o.control.race(this.#o.confirm(request));
+    } finally {
+      await release?.();
+    }
     if (!allowed) {
       this.#declined.add(key);
       return declined(step);
@@ -470,7 +484,9 @@ export class BrowserHost implements AgentHost {
       this.lineFor(id),
     );
     const urlBefore = (await browser.tabs.get(tabId)).url;
-    const gate = await this.#gate(verdict, step, hostOf(facts.origin));
+    const gate = await this.#gate(verdict, step, hostOf(facts.origin), (tone) =>
+      this.#o.actor.hold(tabId, action, tone),
+    );
     if (gate) return { refused: gate };
     if (verdict.decision === 'confirm' && (await browser.tabs.get(tabId)).url !== urlBefore) {
       // What the user approved is no longer on screen.

@@ -10,6 +10,8 @@ export type RiskKind =
   | 'delete'
   | 'publish'
   | 'account'
+  /** A site tool the site says has real-world effects (WebMCP `consequentialHint`). */
+  | 'effects'
   | 'download'
   | 'submit'
   | 'data'

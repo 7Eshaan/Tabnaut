@@ -136,8 +136,21 @@ newsletter"): it only sets a value, and sending the form asks. Outside a form, o
 switch, the name counts, since the page may act on it at once.
 
 The confirmation shows the exact step (`Click button "Place order"`), the site, why Tabnaut is
-asking, and the details. If you say no, the model is told not to try another way, and the same
-step is refused automatically for the rest of the task.
+asking, and the details, and the element stays outlined on the page until you decide. If you say
+no, the model is told not to try another way, and the same step is refused automatically for the
+rest of the task.
+
+Confirmations come in two tiers, so a quick "yes" habit from routine steps doesn't carry over to
+ones that are hard to undo:
+
+| Tier | Steps | Main button | Other button |
+|---|---|---|---|
+| Routine | Submitting a form on the same site, or any step with **Ask before: every step**, when no password is involved | Allow | Don’t allow |
+| Consequential | Payments, deletions, posts, account changes, downloads, site tools with real-world effects, data going to another site or the clipboard, anything with a password | Don’t allow | Names what it does: Pay, Delete, Send, Approve, Go ahead, Download, Paste, or "Send to *site*" |
+
+For a consequential step **Don’t allow** has the focus; for a routine one the card does, so Enter
+can't approve by accident. Escape declines either. If the panel is out of sight while a confirmation waits, the toolbar
+button shows a red "!".
 
 Just before any step runs, the page script checks again that what the decision rested on hasn't
 changed: where a form sends, what a control's name says, what a key press does, and what kind of

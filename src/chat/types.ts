@@ -17,6 +17,8 @@ export interface ChatMessage {
   model?: string;
   /** Tool use during an assistant turn: the step log. */
   activity?: ChatActivity[];
+  /** How long the task ran, for the step log's summary once it ends. */
+  ms?: number;
   /** How an agent task ended, when it didn't simply succeed. */
   outcome?: 'failed' | 'step-limit' | 'stuck' | 'empty';
   /** Structured results from a task. */
@@ -49,8 +51,13 @@ export interface ChatPlan {
 /** Something the assistant did during a turn, shown above its reply. */
 export interface ChatActivity {
   id: string;
-  /** A step (tool call), the model's commentary, a question for the user, or a saved finding. */
-  kind?: 'step' | 'note' | 'question' | 'finding';
+  /**
+   * A step (tool call), the model's narration before the steps it explains,
+   * Tabnaut's own note, a question for the user, or a saved finding.
+   */
+  kind?: 'step' | 'narration' | 'note' | 'question' | 'finding';
+  /** The tool a step used, for its icon. */
+  tool?: string;
   /** Short description, e.g. "Read example.com". */
   label: string;
   /** 'stopped': the task ended (stopped, or failed) before this finished. */

@@ -44,6 +44,7 @@ const KIND_ORDER: RiskKind[] = [
   'delete',
   'account',
   'publish',
+  'effects',
   'data',
   'download',
   'submit',
@@ -278,7 +279,7 @@ export function assessSiteTool(
   if (tool.consequential) {
     return {
       decision: 'confirm',
-      kind: 'submit',
+      kind: 'effects',
       reason:
         'The site says this action has real-world effects that may be hard to undo, such as a booking or a payment.',
       details,

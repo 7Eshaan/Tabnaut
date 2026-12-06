@@ -256,7 +256,7 @@ describe('hints and names from current Chrome', () => {
     }) as SiteTool;
     expect(assessSiteTool(hold, [], { approval: 'risky' })).toMatchObject({
       decision: 'confirm',
-      kind: 'submit',
+      kind: 'effects',
       reason: expect.stringContaining('real-world effects'),
     });
   });

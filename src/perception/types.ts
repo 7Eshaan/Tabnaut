@@ -182,7 +182,15 @@ export type PageRequest =
       leadMs?: number;
     }
   | { op: 'settle' }
-  | { op: 'working'; state: FrameState };
+  | { op: 'working'; state: FrameState }
+  | {
+      /** Keeps the element outlined while the user decides on a confirmation. */
+      op: 'hold';
+      id: number;
+      label: string;
+      tone: 'routine' | 'danger';
+    }
+  | { op: 'release' };
 
 /** What `prepare` found: where to click, or why the step can't go ahead. */
 export type Prepared =
@@ -273,6 +281,10 @@ export interface PerceptionApi {
   settle(): Promise<ActionResult>;
   /** Briefly outlines an element with a label such as "click". */
   highlight(id: number, label: string): void;
+  /** Keeps an element outlined until `release` (false when it's gone). */
+  hold(id: number, label: string, tone: 'routine' | 'danger'): boolean;
+  /** Removes the held outline. */
+  release(): void;
   /** Shows or hides the "Tabnaut is working" frame around the page. */
   working(state: 'working' | 'paused' | 'off'): void;
   /** Forms the page declares as WebMCP tools, with the IDs of their fields. */

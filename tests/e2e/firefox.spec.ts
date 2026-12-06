@@ -74,7 +74,8 @@ test('the sidebar says hello and reaches the background event page', async ({ dr
   await driver.get(extensionUrl('sidepanel.html'));
 
   const heading = await driver.wait(until.elementLocated(By.css('h1')), 10_000);
-  expect(await heading.getText()).toBe('Browser tasks, done in front of you');
+  // Opened on its own, the panel's tab is an extension page, not a site to work on.
+  expect(await heading.getText()).toBe('Open a web page, then tell Tabnaut what to do there.');
 
   const status = await driver.findElement(By.css('[data-testid="status"]'));
   await driver.wait(async () => (await status.getAttribute('data-state')) !== 'checking', 10_000);
@@ -145,7 +146,7 @@ test('set up a local provider, test it, and chat', async ({ driver, llm }) => {
     new RegExp(`${MOCK_MODELS.length} models available`),
   );
   await driver.findElement(By.id('model')).sendKeys('mock-model');
-  await driver.findElement(By.xpath('//button[normalize-space()="Save"]')).click();
+  // Settings save as they change.
   await waitForText(driver, '[data-testid="save-message"]', /Local or compatible · mock-model/);
 
   await driver.findElement(By.xpath('//button[normalize-space()="Test connection"]')).click();
@@ -391,8 +392,9 @@ async function finishTask(
           // A task that doesn't expect to be asked fails, after saying no.
           if (!confirm) unexpected ??= text;
           if (confirmDelayMs) await new Promise((resolve) => setTimeout(resolve, confirmDelayMs));
-          const label = confirm === 'allow' ? 'Allow' : 'Don’t allow';
-          await prompt.findElement(By.xpath(`.//button[normalize-space()="${label}"]`)).click();
+          // "Allow" names what it does on a step that's hard to undo ("Delete", "Pay").
+          const id = confirm === 'allow' ? 'confirm-allow' : 'confirm-deny';
+          await prompt.findElement(By.css(`[data-testid="${id}"]`)).click();
           await driver.wait(until.stalenessOf(prompt), 5000).catch(() => {});
         }
       }
@@ -528,7 +530,9 @@ async function runTask(
   } catch (caught) {
     error = caught instanceof Error ? caught.message : String(caught);
     const log = await Promise.all(
-      (await driver.findElements(By.css('[data-testid="activity"]'))).map((item) => item.getText()),
+      (await driver.findElements(By.css('[data-testid="activity"]'))).map((item) =>
+        item.getAttribute('textContent'),
+      ),
     ).catch(() => []);
     throw new Error(`${error}\n\nStep log:\n${log.join('\n')}`, { cause: caught });
   } finally {

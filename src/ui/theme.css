@@ -3,23 +3,25 @@
 /*
  * Tabnaut's design tokens and base controls.
  *
- * Neutral, warm grounds with one blue accent (from the icon) for the main
- * action, focus, links and state. Geist for text, Geist Mono for page
- * snapshots. Weights 400 and 500 only. Spacing on a 4/8 scale. Motion is the
- * hover and press layer only, and rests under reduced motion.
+ * Neutral grounds with one blue accent (from the icon) for the main action,
+ * focus, links and state, and red for steps that are hard to undo. Geist for
+ * text, Geist Mono for page snapshots and addresses. Weights 400 and 500, and
+ * 600 for a confirmation's title only. Spacing on a 4/8 scale. Motion is the
+ * hover and press layer only, and rests under reduced motion. Every text pair
+ * meets WCAG AA in both schemes.
  */
 :root {
   color-scheme: light dark;
 
   /* Grounds and ink */
-  --bg: #f7f6f3;
+  --bg: #f6f7f8;
   --surface: #ffffff;
-  --surface-2: #efede8;
-  --ink: #1c1a17;
-  --text: #1c1a17;
-  --muted: #605c55;
-  --border: rgb(28 26 23 / 13%);
-  --border-strong: rgb(28 26 23 / 24%);
+  --surface-2: #eceef1;
+  --ink: #16181d;
+  --text: #16181d;
+  --muted: #5b616b;
+  --border: rgb(22 24 29 / 13%);
+  --border-strong: rgb(22 24 29 / 24%);
   --card-edge: none;
 
   /* One accent, and state colours */
@@ -34,6 +36,7 @@
   --warn-edge: rgb(138 88 0 / 30%);
   --danger: #b3263e;
   --danger-soft: #fbe9ec;
+  --danger-edge: rgb(179 38 62 / 35%);
 
   /* Shape */
   --r-sm: 8px;
@@ -78,11 +81,11 @@
     --bg: #0e0e10;
     --surface: #161618;
     --surface-2: #1f1f22;
-    --ink: #edebe7;
-    --text: #edebe7;
-    --muted: #a19e98;
-    --border: rgb(237 235 231 / 11%);
-    --border-strong: rgb(237 235 231 / 22%);
+    --ink: #e8eaed;
+    --text: #e8eaed;
+    --muted: #9aa0a6;
+    --border: rgb(232 234 237 / 11%);
+    --border-strong: rgb(232 234 237 / 22%);
     --card-edge: inset 0 1px 0 rgb(255 255 255 / 5%);
 
     --accent: #7ba6f2;
@@ -96,6 +99,7 @@
     --warn-edge: rgb(233 182 90 / 32%);
     --danger: #f08a99;
     --danger-soft: #2a1418;
+    --danger-edge: rgb(240 138 153 / 35%);
   }
 }
 

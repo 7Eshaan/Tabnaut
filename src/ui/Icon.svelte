@@ -1,6 +1,6 @@
-<script lang="ts">
+<script lang="ts" module>
 /** A small inline icon set, drawn as SVG markup (no innerHTML). */
-type Name =
+export type IconName =
   | 'settings'
   | 'new-chat'
   | 'send'
@@ -28,8 +28,20 @@ type Name =
   | 'trash'
   | 'workflow'
   | 'list'
-  | 'plus';
-let { name, size = 18 }: { name: Name; size?: number } = $props();
+  | 'plus'
+  | 'alert'
+  | 'type'
+  | 'key'
+  | 'arrow-right'
+  | 'arrow-left'
+  | 'scroll'
+  | 'clock'
+  | 'tool'
+  | 'chevron';
+</script>
+
+<script lang="ts">
+let { name, size = 18 }: { name: IconName; size?: number } = $props();
 </script>
 
 <svg
@@ -155,5 +167,39 @@ let { name, size = 18 }: { name: Name; size?: number } = $props();
   {:else if name === 'plus'}
     <path d="M12 5v14" />
     <path d="M5 12h14" />
+  {:else if name === 'alert'}
+    <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+    <path d="M12 9v4" />
+    <path d="M12 17h.01" />
+  {:else if name === 'type'}
+    <path d="M4 7V5h16v2" />
+    <path d="M12 5v14" />
+    <path d="M9 19h6" />
+  {:else if name === 'key'}
+    <rect x="2" y="6" width="20" height="12" rx="2" />
+    <path d="M6 10h.01" />
+    <path d="M10 10h.01" />
+    <path d="M14 10h.01" />
+    <path d="M18 10h.01" />
+    <path d="M8 14h8" />
+  {:else if name === 'arrow-right'}
+    <path d="M5 12h14" />
+    <path d="M13 6l6 6-6 6" />
+  {:else if name === 'arrow-left'}
+    <path d="M19 12H5" />
+    <path d="M11 18l-6-6 6-6" />
+  {:else if name === 'scroll'}
+    <path d="M12 3v18" />
+    <path d="M8 7l4-4 4 4" />
+    <path d="M8 17l4 4 4-4" />
+  {:else if name === 'clock'}
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 7v5l3 2" />
+  {:else if name === 'tool'}
+    <path
+      d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"
+    />
+  {:else if name === 'chevron'}
+    <path d="M9 6l6 6-6 6" />
   {/if}
 </svg>

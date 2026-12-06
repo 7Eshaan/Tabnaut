@@ -16,6 +16,7 @@ import { planNote, planTask, planTools } from '@/agent/plan';
 import { CONTINUE_NOTE, RESUME_NOTE, RETRY_NOTE } from '@/agent/prompt';
 import icon from '@/assets/icon.svg';
 import { loadChat, saveChat } from '@/chat/chat-store';
+import { markdownText } from '@/chat/markdown';
 import type { ChatActivity, ChatMessage } from '@/chat/types';
 import { createModel } from '@/llm/create-model';
 import { describeError } from '@/llm/errors';
@@ -44,13 +45,15 @@ import {
   type Settings,
 } from '@/shared/providers';
 import { loadSettings, saveSettings, watchSettings } from '@/shared/settings-store';
-import Icon from '@/ui/Icon.svelte';
+import { clock } from '@/ui/clock';
+import Icon, { type IconName } from '@/ui/Icon.svelte';
 import { type FillInValues, withAsks, withValues } from '@/workflows/fill-in';
 import { WorkflowRecorder } from '@/workflows/record';
 import { runWorkflow } from '@/workflows/replay';
 import { deleteWorkflow, loadWorkflows, saveWorkflow, watchWorkflows } from '@/workflows/store';
 import type { Workflow } from '@/workflows/types';
 import Inspector from './Inspector.svelte';
+import Markdown from './Markdown.svelte';
 import PlanCard from './PlanCard.svelte';
 import ResultTable from './ResultTable.svelte';
 import RunBar, { type AgentPrompt } from './RunBar.svelte';
@@ -91,6 +94,12 @@ let saving = $state<string | null>(null);
 let control = $state<RunControl | null>(null);
 let runState = $state<RunState>('running');
 let runStatus = $state('');
+/** When the running task started, for the elapsed time. */
+let runStartedAt = $state(0);
+/** When the running task last showed something (a step, a note, text). */
+let lastEventAt = $state(0);
+/** Ticks every second while a task runs, for "still waiting" and the elapsed time. */
+let now = $state(Date.now());
 let runUsage = $state('');
 let pending = $state<PendingPrompt | null>(null);
 let interrupted = $state<AgentCheckpoint | null>(null);
@@ -130,6 +139,54 @@ const prompt: AgentPrompt | null = $derived(
         : { kind: 'question', question: pending.question },
 );
 const browserLabel = { chrome: 'Chrome', firefox: 'Firefox' } as const;
+/** Saved workflows that start on the current tab's site, offered on the welcome screen. */
+/** The site the panel's tab is on, when it's a web page Tabnaut could work on. */
+const siteHost = $derived(
+  access.state === 'allowed' || access.state === 'needs-permission' ? access.host : '',
+);
+const siteWorkflows = $derived(
+  siteHost ? workflows.filter((workflow) => hostOf(workflow.startUrl) === siteHost) : [],
+);
+
+/** Whether the panel is out of sight (its window minimised or covered). */
+let hidden = $state(typeof document !== 'undefined' && document.hidden);
+/** Tabs showing the "waiting for you" badge. */
+let badged: number[] = [];
+
+// A decision waiting while the panel is out of sight puts "!" on the toolbar
+// button, so the task doesn't look stuck.
+$effect(() => {
+  void showWaitingBadge(pending !== null && hidden);
+});
+
+async function showWaitingBadge(on: boolean) {
+  const action = browser.action;
+  if (!action?.setBadgeText) return;
+  if (!on) {
+    const tabs = badged;
+    badged = [];
+    for (const tabId of tabs) await action.setBadgeText({ tabId, text: '' }).catch(() => {});
+    return;
+  }
+  // The tab the user would look at, and the one the task is on.
+  const [active] =
+    windowId === null ? [] : await browser.tabs.query({ active: true, windowId }).catch(() => []);
+  const tabs = [active?.id, access.state === 'no-tab' ? undefined : access.tabId];
+  for (const tabId of new Set(tabs)) {
+    if (tabId === undefined || badged.includes(tabId)) continue;
+    badged = [...badged, tabId];
+    await action.setBadgeBackgroundColor({ tabId, color: '#b3263e' }).catch(() => {});
+    await action.setBadgeText({ tabId, text: '!' }).catch(() => {});
+  }
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return '';
+  }
+}
 
 onMount(() => {
   void pingBackground();
@@ -154,7 +211,16 @@ onMount(() => {
     siteTools.forget(tabId);
   };
   browser.tabs.onRemoved.addListener(forget);
+  const ticker = setInterval(() => {
+    if (control) now = Date.now();
+  }, 1000);
+  const onVisibility = () => {
+    hidden = document.hidden;
+  };
+  document.addEventListener('visibilitychange', onVisibility);
   return () => {
+    clearInterval(ticker);
+    document.removeEventListener('visibilitychange', onVisibility);
     stopWorkflows();
     stopSettings();
     stopTab();
@@ -244,6 +310,7 @@ function updateActivity(live: ChatMessage, event: StepEvent, host: BrowserHost) 
     item = {
       id: event.id,
       kind: event.tool === 'note' ? 'finding' : 'step',
+      tool: event.tool,
       label,
       status: 'running',
       ...(event.tool === 'note' ? { note: String(event.input.text ?? '') } : {}),
@@ -256,6 +323,7 @@ function updateActivity(live: ChatMessage, event: StepEvent, host: BrowserHost) 
     item = {
       id: event.id,
       kind: previous?.kind ?? 'step',
+      tool: event.tool,
       label: previous?.label ?? event.tool,
       status: event.ok ? 'done' : 'error',
       detail: event.tool === 'done' ? undefined : outcomeOf(event.output),
@@ -265,6 +333,7 @@ function updateActivity(live: ChatMessage, event: StepEvent, host: BrowserHost) 
   } else {
     item = {
       id: event.id,
+      tool: event.tool,
       label: previous?.label ?? event.tool,
       status: 'error',
       detail: event.error instanceof Error ? event.error.message : String(event.error),
@@ -276,11 +345,13 @@ function updateActivity(live: ChatMessage, event: StepEvent, host: BrowserHost) 
   if (index >= 0) list[index] = item;
   else list.push(item);
   live.activity = list;
+  lastEventAt = Date.now();
   void scrollToEnd();
 }
 
 function addActivity(live: ChatMessage, item: ChatActivity) {
   live.activity = [...(live.activity ?? []), item];
+  lastEventAt = Date.now();
   void scrollToEnd();
 }
 
@@ -370,6 +441,8 @@ async function runTask({
   control = run;
   runState = 'running';
   runStatus = '';
+  runStartedAt = Date.now();
+  lastEventAt = runStartedAt;
   runUsage = '';
   interrupted = null;
 
@@ -477,13 +550,14 @@ async function runTask({
   const events = {
     onText: (delta: string) => {
       live.text += delta;
+      lastEventAt = Date.now();
       void scrollToEnd();
     },
     onNarration: (text: string) => {
       if (live.text.endsWith(text)) live.text = live.text.slice(0, -text.length).trimEnd();
       addActivity(live, {
         id: crypto.randomUUID(),
-        kind: 'note',
+        kind: 'narration',
         label: text.trim(),
         status: 'done',
       });
@@ -623,6 +697,7 @@ async function runTask({
     runUsage = '';
     // Steps cut short by a stop or an error never finished.
     for (const item of live.activity ?? []) if (item.status === 'running') item.status = 'stopped';
+    live.ms = (live.ms ?? 0) + Date.now() - runStartedAt;
     announcement = replyAnnouncement(live);
     // The answer, a result table and "Save as workflow" arrive last: show them.
     void scrollToEnd();
@@ -863,7 +938,8 @@ function togglePlanFirst() {
 function replyAnnouncement(message: ChatMessage): string {
   if (message.status === 'error') return `Tabnaut stopped with an error: ${message.error ?? ''}`;
   if (message.status === 'stopped') return 'Tabnaut stopped.';
-  const text = message.text.length > 300 ? `${message.text.slice(0, 300)}…` : message.text;
+  const plain = markdownText(message.text);
+  const text = plain.length > 300 ? `${plain.slice(0, 300)}…` : plain;
   return `Tabnaut replied: ${text}`;
 }
 
@@ -893,8 +969,66 @@ function onKeydown(event: KeyboardEvent) {
 function activityWord(item: ChatActivity): string {
   if (item.kind === 'question') return 'Question';
   if (item.kind === 'finding') return 'Note';
+  if (item.kind === 'narration') return 'Tabnaut says';
   if (item.status === 'stopped') return 'Didn’t finish';
   return item.status === 'error' ? 'Failed' : item.status === 'done' ? 'Done' : 'In progress';
+}
+
+/** A step's icon shows what it did; other entries show what they are, or that they failed. */
+const TOOL_ICONS: Record<string, IconName> = {
+  read_page: 'eye',
+  extract: 'eye',
+  click: 'click',
+  type: 'type',
+  select: 'list',
+  scroll: 'scroll',
+  press_key: 'key',
+  navigate: 'arrow-right',
+  back: 'arrow-left',
+  wait_for: 'clock',
+  list_tabs: 'tab',
+  open_tab: 'tab',
+  switch_tab: 'tab',
+  close_tab: 'tab',
+  use_site_tool: 'tool',
+};
+
+function activityIcon(item: ChatActivity): IconName {
+  if (item.status === 'error') return 'cross';
+  if (item.status === 'stopped') return 'stop';
+  if (item.kind === 'question') return 'question';
+  if (item.kind === 'finding') return 'tag';
+  if (item.kind === 'narration') return 'note';
+  if (item.kind === 'note') return 'shield';
+  return TOOL_ICONS[item.tool ?? ''] ?? 'click';
+}
+
+/** Each step's number in its reply (narration, notes and questions aren't numbered). */
+function stepNumbers(items: readonly ChatActivity[]): Map<string, number> {
+  const numbers = new Map<string, number>();
+  for (const item of items) if (item.kind === 'step') numbers.set(item.id, numbers.size + 1);
+  return numbers;
+}
+
+/** "12 steps · 0:48": the step log once the task is over. */
+function logSummary(message: ChatMessage): string {
+  const items = message.activity ?? [];
+  const steps = items.filter((item) => item.kind === 'step').length;
+  const count = steps
+    ? `${steps} step${steps === 1 ? '' : 's'}`
+    : `${items.length} update${items.length === 1 ? '' : 's'}`;
+  return message.ms ? `${count} · ${clock(message.ms)}` : count;
+}
+
+/** Shown under the steps while the reply is still empty and nothing else is happening. */
+function waitingText(message: ChatMessage): string | null {
+  if (message.status !== 'streaming' || message.text || message.plan?.state === 'review')
+    return null;
+  if (pending || message.activity?.some((item) => item.status === 'running')) return null;
+  if (now - lastEventAt > 5000 && resolved.ok) {
+    return `Still waiting for ${PROVIDERS[resolved.provider.id].label}…`;
+  }
+  return 'Waiting for the model…';
 }
 
 const OUTCOME_TAGS = {
@@ -991,17 +1125,28 @@ const OUTCOME_TAGS = {
       />
     {:else if messages.length === 0}
       <section class="welcome">
-        <img class="hero" src={icon} alt="" width="44" height="44">
-        <h1>Browser tasks, done in front of you</h1>
-        <p class="lead">
-          Give Tabnaut a task on the page you're on, like filling in a form or finding something,
-          and watch each step. Pause, take over or stop at any time.
+        <h1>
+          {#if siteHost}
+            What should Tabnaut do on <span class="host">{siteHost}</span>?
+          {:else}
+            Open a web page, then tell Tabnaut what to do there.
+          {/if}
+        </h1>
+        {#if siteWorkflows.length}
+          <button
+            class="workflows-link"
+            type="button"
+            onclick={toggleWorkflows}
+            data-testid="site-workflows"
+          >
+            Saved workflows for this site ({siteWorkflows.length})
+            <Icon name="chevron" size={14} />
+          </button>
+        {/if}
+        <p class="note">
+          Works only on sites you allow, and asks before anything hard to undo. Pause, take over or
+          stop at any time.
         </p>
-        <ul class="facts">
-          <li><Icon name="globe" size={16} /> Works only on sites you allow</li>
-          <li><Icon name="shield" size={16} /> Asks before anything hard to undo</li>
-          <li><Icon name="workflow" size={16} /> Save a task and run it again</li>
-        </ul>
         {#if !resolved.ok}
           <div class="callout" data-testid="setup-callout">
             <p>{RESOLVE_MESSAGES[resolved.reason]}</p>
@@ -1037,44 +1182,53 @@ const OUTCOME_TAGS = {
               >
             {/if}
             {#if message.activity?.length}
-              <ul class="activity">
-                {#each message.activity as item (item.id)}
-                  <li
-                    data-status={item.status}
-                    data-kind={item.kind ?? 'step'}
-                    data-testid="activity"
-                  >
-                    <Icon
-                      name={item.kind === 'question'
-                        ? 'question'
-                        : item.kind === 'finding'
-                          ? 'note'
-                          : item.status === 'error'
-                            ? 'cross'
-                            : item.status === 'done'
-                              ? 'check'
-                              : item.status === 'stopped'
-                                ? 'stop'
-                                : 'click'}
-                      size={13}
-                    />
-                    <span class="label">
-                      <span class="visually-hidden">{activityWord(item)}:</span>
-                      {item.label}{#if item.detail}
-                        <span class="muted">{' · '}{item.detail}</span>
-                      {/if}
-                    </span>
-                  </li>
-                {/each}
-              </ul>
+              {@const numbers = stepNumbers(message.activity)}
+              <details
+                class="log"
+                open={message.status === 'streaming'}
+                data-live={message.status === 'streaming'}
+                data-testid="step-log"
+              >
+                <summary>
+                  <Icon name="chevron" size={13} />
+                  {logSummary(message)}
+                </summary>
+                <ul class="activity">
+                  {#each message.activity as item (item.id)}
+                    <li
+                      data-status={item.status}
+                      data-kind={item.kind ?? 'step'}
+                      data-testid="activity"
+                    >
+                      <span class="number" aria-hidden="true">{numbers.get(item.id) ?? ''}</span>
+                      <Icon name={activityIcon(item)} size={13} />
+                      <span class="label">
+                        <span class="visually-hidden"
+                          >{numbers.has(item.id)
+                            ? `Step ${numbers.get(item.id)}, `
+                            : ''}{activityWord(item)}:</span
+                        >
+                        {item.label}{#if item.detail}
+                          <span class="muted">{' · '}{item.detail}</span>
+                        {/if}
+                      </span>
+                    </li>
+                  {/each}
+                </ul>
+              </details>
             {/if}
             {#if message.plan}
               <PlanCard plan={message.plan} onrun={approvePlan} oncancel={cancelPlan} />
             {/if}
-            {#if message.text}
-              <div class="text">{message.text}</div>
-            {:else if message.status === 'streaming' && message.plan?.state !== 'review'}
-              <div class="text muted">Thinking…</div>
+            {#if message.text && message.role === 'assistant'}
+              <div class="text"><Markdown text={message.text} /></div>
+            {:else if message.text}
+              <div class="text plain">{message.text}</div>
+            {:else}
+              {@const waiting = waitingText(message)}
+              {#if waiting}
+                <div class="text muted" data-testid="waiting">{waiting}</div>
+              {/if}
             {/if}
             {#if message.table}
               <ResultTable table={message.table} task={messages[index - 1]?.text ?? ''} />
@@ -1122,6 +1276,7 @@ const OUTCOME_TAGS = {
       <RunBar
         state={runState}
         status={runStatus}
+        startedAt={runStartedAt}
         {prompt}
         onpause={() => control?.pause()}
         onresume={() => control?.resume()}
@@ -1254,60 +1409,50 @@ const OUTCOME_TAGS = {
   outline-offset: -2px;
 }
 
-/* Welcome */
+/* Welcome: the question the composer below answers, sitting just above it. */
 .welcome {
   min-height: 100%;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  padding: var(--s-6) var(--s-5);
-  gap: var(--s-4);
-}
-
-.hero {
-  border-radius: var(--r-md);
+  justify-content: flex-end;
+  align-items: flex-start;
+  padding: var(--s-5) var(--s-4) var(--s-4);
+  gap: var(--s-3);
 }
 
 h1 {
   margin: 0;
-  font-size: var(--t-h1);
-  letter-spacing: -0.03em;
-  line-height: 1.15;
-  max-width: 14ch;
-  text-wrap: balance;
+  font-size: var(--t-title);
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
 }
 
-.lead {
+h1 .host {
+  font-family: var(--mono);
+  font-size: 0.9em;
+  font-weight: 400;
+}
+
+.workflows-link {
+  min-height: 32px;
+  padding: 0 var(--s-2) 0 var(--s-3);
+  gap: var(--s-1);
+  font-size: var(--t-small);
+}
+
+.note {
   margin: 0;
-  max-width: 40ch;
-  font-size: var(--t-lead);
+  max-width: 44ch;
+  font-size: var(--t-small);
   color: var(--muted);
   text-wrap: pretty;
 }
 
-.facts {
-  list-style: none;
-  margin: var(--s-2) 0 0;
-  padding: var(--s-1) 0;
-  display: grid;
-  border-top: 1px solid var(--border);
-}
-
-.facts li {
-  display: flex;
-  align-items: center;
-  gap: var(--s-3);
-  padding: var(--s-3) 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.facts li :global(svg) {
-  flex: none;
-  color: var(--accent);
-}
-
 .callout {
+  align-self: stretch;
   display: grid;
   gap: var(--s-3);
   justify-items: start;
@@ -1323,7 +1468,7 @@ h1 {
 }
 
 .status {
-  margin: var(--s-2) 0 0;
+  margin: 0;
   font-size: var(--t-small);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -1372,37 +1517,22 @@ h1 {
 }
 
 .text {
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
 
-.message[data-status="streaming"] .text::after {
-  content: "";
-  display: inline-block;
-  width: 2px;
-  height: 1em;
-  margin-left: 2px;
-  vertical-align: -0.15em;
-  background: var(--accent);
-  animation: caret 1s steps(2) infinite;
-}
-
-@keyframes caret {
-  50% {
-    opacity: 0;
-  }
+.text.plain {
+  white-space: pre-wrap;
 }
 
 .muted {
   color: var(--muted);
 }
 
-/* The step log: one quiet card per reply. */
-.activity {
-  list-style: none;
+/* The step log: one quiet card per reply, folded to "12 steps · 0:48" once
+   the task is over. */
+.log {
   margin: 0 0 var(--s-3);
-  padding: var(--s-2) var(--s-3);
   font-size: var(--t-small);
   line-height: 1.45;
   color: var(--muted);
@@ -1410,6 +1540,46 @@ h1 {
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   box-shadow: var(--card-edge);
+}
+
+.log summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 32px;
+  padding: 0 var(--s-3);
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--r-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.log summary::-webkit-details-marker {
+  display: none;
+}
+
+.log summary :global(svg) {
+  flex: none;
+  transition: transform var(--m-out) var(--ease);
+}
+
+.log[open] summary :global(svg) {
+  transform: rotate(90deg);
+}
+
+/* While the task runs, the log is simply open. */
+.log[data-live="true"] summary {
+  display: none;
+}
+
+.activity {
+  list-style: none;
+  margin: 0;
+  padding: var(--s-1) var(--s-3) var(--s-2);
+}
+
+.log:not([data-live="true"]) .activity {
+  border-top: 1px solid var(--border);
 }
 
 .activity li {
@@ -1423,13 +1593,25 @@ h1 {
   border-top: 1px solid var(--border);
 }
 
+.activity .number {
+  flex: none;
+  min-width: 2ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .activity li :global(svg) {
   flex: none;
   margin-top: 2px;
 }
 
-.activity li[data-kind="note"] {
-  font-style: italic;
+/* Narration sits above the steps it explains, without a rule between them. */
+.activity li[data-kind="narration"] + li {
+  border-top: 0;
+}
+
+.activity li[data-status="running"] :global(svg) {
+  color: var(--accent);
 }
 
 .activity li[data-kind="question"],
@@ -1440,10 +1622,6 @@ h1 {
 .activity .label {
   overflow-wrap: anywhere;
   min-width: 0;
-}
-
-.activity li[data-status="done"] :global(svg) {
-  color: var(--ok);
 }
 
 .activity li[data-status="error"] {
@@ -1583,11 +1761,5 @@ h1 {
   min-height: 0;
   padding: 0;
   border-radius: var(--r-sm);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .message[data-status="streaming"] .text::after {
-    animation: none;
-  }
 }
 </style>

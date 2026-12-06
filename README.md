@@ -92,12 +92,14 @@ provider:
 | Google | A Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) |
 | Local or compatible | The base URL of any OpenAI-compatible server: Ollama, LM Studio, OpenRouter, NVIDIA's API catalog (`https://integrate.api.nvidia.com/v1`), and so on |
 
-Choose **Load models** to fetch the provider's model list, pick one, then **Save**. **Test
+Choose **Load models** to fetch the provider's model list and pick one. Settings save as you
+change them, and the line by the *Model* heading says which provider and model Tabnaut will use
+(a provider that still needs a key or your OK isn't switched to until it's ready). **Test
 connection** sends two tiny requests: a plain reply, and a tool call. The agent phases need tool
 calling, so a model that fails the second check won't be able to drive the browser later.
 
 For a compatible server on the internet, Tabnaut asks once for access to its address when you
-choose **Load models**, **Test connection** or **Save**. Some APIs (NVIDIA's, for one) don't send
+choose **Load models** or **Test connection**. Some APIs (NVIDIA's, for one) don't send
 the headers browsers need to let an extension call them, and the browser lets the request through
 only for an address you've allowed. Local servers are handled by their own settings, below.
 
@@ -150,20 +152,25 @@ ada@example.com"* or *"Search for jackets and add the Trail Jacket to the cart"*
 step by step:
 
 - The panel lists each step as it happens (*Type "Ada" into textbox "Full name"*), with what came
-  of it. The page shows a coloured frame while Tabnaut works and briefly highlights each element
-  before acting on it.
+  of it. Steps are numbered, and the list folds into a line such as *12 steps · 0:48* when the
+  task ends. The page shows a coloured frame while Tabnaut works and briefly highlights each
+  element before acting on it.
 - **Pause** stops after the current step. **Take over** pauses and lets you use the page yourself;
   **Hand back** tells the model you changed things, so it reads the page again. **Stop** ends the
   task at once.
 - Before a risky step it stops and asks **Allow this step?**, showing the exact step, the site,
-  why it's asking and what would be sent where. Risky means submitting a form, buying or paying,
-  sending or posting, deleting, granting access, downloading, or carrying information from one
-  site to another. If you say no, it doesn't try another way. To approve every single step
-  instead, choose **Ask before: Every step** under *Agent* in Settings.
+  why it's asking and what would be sent where, and keeps the element outlined on the page until
+  you decide. Risky means submitting a form, buying or paying, sending or posting, deleting,
+  granting access, downloading, or carrying information from one site to another. Submitting a
+  form on the same site has **Allow** as the main button. Anything harder to undo is marked in
+  red, leads with **Don’t allow** (which has the focus), and its other button says what it does:
+  *Delete*, *Pay*, *Send to example.com*. If you say no, it doesn't try another way. If the panel
+  is out of sight, the toolbar button shows a red **!** while it waits. To approve every single
+  step instead, choose **Ask before: Every step** under *Agent* in Settings.
 - When it needs details only you have, it asks in the panel and waits for your answer.
 - When a task reaches a site you haven't allowed, the panel asks first. If you say no, the task
   doesn't touch that site. To stop being asked, turn on **Allow Tabnaut on all sites** under
-  *Agent* in Settings; risky steps still wait for your OK.
+  *Sites* in Settings; risky steps still wait for your OK.
 - It never types into password, payment-card or one-time-code fields; it asks you to fill those
   in.
 - For tasks that span several sites, such as *"Compare the Aurora X2 headphones at these three
@@ -329,12 +336,12 @@ The e2e tests need no API keys and cost nothing:
 
 ### Agent fixture tasks
 
-The e2e suite runs 22 scripted tasks through the whole extension: the panel, the agent loop, the
+The e2e suite runs 23 scripted tasks through the whole extension: the panel, the agent loop, the
 tools, and the page. The model is the mock server playing a fixed script, which fills in element
 IDs from the page content it's sent, so these tests measure the browser side (reading, acting,
 checking, controls), not a model's judgment. Each run writes
 `test-results/agent-tasks-<browser>.md` with the success rate. The Chromium report also counts the
-scripts Tabnaut runs in pages: 4.4 per step across the tasks.
+scripts Tabnaut runs in pages: 4.5 per step across the tasks.
 
 | Browser | Tasks passed |
 |---|---|

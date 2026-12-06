@@ -65,8 +65,9 @@ test.describe('foundations', () => {
     const page = await context.newPage();
     await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
 
+    // Opened on its own, the panel's tab is an extension page, not a site to work on.
     await expect(
-      page.getByRole('heading', { name: 'Browser tasks, done in front of you' }),
+      page.getByRole('heading', { name: 'Open a web page, then tell Tabnaut what to do there.' }),
     ).toBeVisible();
     const status = page.getByTestId('status');
     await expect(status).toHaveAttribute('data-state', 'connected');
@@ -120,7 +121,7 @@ test.describe('providers and chat', () => {
     await options.getByRole('button', { name: 'Load models' }).click();
     await expect(options.getByText(`${MOCK_MODELS.length} models available`)).toBeVisible();
     await options.getByLabel('Model', { exact: true }).fill('mock-model');
-    await options.getByRole('button', { name: 'Save' }).click();
+    // Settings save as they change.
     await expect(options.getByTestId('save-message')).toContainText(
       'Local or compatible · mock-model',
     );
@@ -359,8 +360,10 @@ async function finishTask(
             // A task that doesn't expect to be asked fails, after saying no.
             if (!confirm) unexpected ??= text;
             if (confirmDelayMs) await new Promise((resolve) => setTimeout(resolve, confirmDelayMs));
-            const name = confirm === 'allow' ? 'Allow' : 'Don’t allow';
-            await prompt.getByRole('button', { name, exact: true }).click();
+            // "Allow" names what it does on a step that's hard to undo ("Delete", "Pay").
+            await prompt
+              .getByTestId(confirm === 'allow' ? 'confirm-allow' : 'confirm-deny')
+              .click();
             await handle?.waitForElementState('hidden').catch(() => {});
           }
         }
@@ -493,7 +496,7 @@ async function runTask(
   } catch (caught) {
     error = caught instanceof Error ? caught.message : String(caught);
     // Show what the agent did and saw, to tell a broken action from a broken check.
-    const log = await panel.getByTestId('activity').allInnerTexts();
+    const log = await panel.getByTestId('activity').allTextContents();
     throw new Error(`${error}\n\nStep log:\n${log.join('\n')}`, { cause: caught });
   } finally {
     recordTask(
@@ -739,7 +742,7 @@ test.describe('reliability', () => {
     await sendTask(panel, CONTROL_TASKS.postCode.prompt);
     const { confirms } = await finishTask(panel, { confirm: 'deny' });
     expect(confirms.join('\n---\n')).toMatch(
-      /Type "482913" into textbox "Comment"[\s\S]*Data: “482913”/,
+      /Type "482913" into textbox "Comment"[\s\S]*Data\s+“482913”/,
     );
     await expect(page.locator('#comment')).toHaveValue('');
   });
@@ -821,7 +824,7 @@ test.describe('saved workflows', () => {
     await expect(reply.getByTestId('saved-as')).toHaveText('Saved as workflow “Sign up Ada”');
     await page.reload();
     await panel.getByRole('button', { name: 'New chat' }).click();
-    await panel.getByRole('button', { name: 'Saved workflows' }).click();
+    await panel.getByRole('button', { name: 'Saved workflows', exact: true }).click();
   }
 
   test('a task that went well is saved, and runs again without the model', async ({
@@ -898,7 +901,7 @@ test.describe('saved workflows', () => {
 
     await page.reload();
     await panel.getByRole('button', { name: 'New chat' }).click();
-    await panel.getByRole('button', { name: 'Saved workflows' }).click();
+    await panel.getByRole('button', { name: 'Saved workflows', exact: true }).click();
     const item = panel.getByTestId('workflow');
     await expect(item).toContainText('asks for Email');
     const before = llm.requests.length;
@@ -1091,6 +1094,10 @@ test.describe('accessibility', () => {
       site.url('shop.html'),
     );
     await expect(panel.getByTestId('setup-callout')).toBeVisible();
+    // The welcome asks about the site the panel's tab is on.
+    await expect(
+      panel.getByRole('heading', { name: /^What should Tabnaut do on 127\.0\.0\.1:\d+\?$/ }),
+    ).toBeVisible();
     expect(await axeViolations(panel)).toEqual([]);
     const options = await context.newPage();
     await options.goto(`chrome-extension://${extensionId}/options.html`);
@@ -1120,7 +1127,7 @@ test.describe('accessibility', () => {
     expect(await axeViolations(panel)).toEqual([]);
     await panel.keyboard.press('Enter');
     await expect(reply.getByTestId('saved-as')).toBeVisible();
-    await panel.getByRole('button', { name: 'Saved workflows' }).click();
+    await panel.getByRole('button', { name: 'Saved workflows', exact: true }).click();
     await expect(panel.getByTestId('workflow')).toBeVisible();
     expect(await axeViolations(panel)).toEqual([]);
   });
@@ -1151,7 +1158,7 @@ test.describe('accessibility', () => {
     expect(await axeViolations(panel)).toEqual([]);
     await form.getByRole('button', { name: 'Save' }).click();
     await expect(reply.getByTestId('saved-as')).toBeVisible();
-    await panel.getByRole('button', { name: 'Saved workflows' }).click();
+    await panel.getByRole('button', { name: 'Saved workflows', exact: true }).click();
     await panel.getByTestId('workflow').getByRole('button', { name: /^Run / }).click();
     await expect(panel.getByTestId('fill-in')).toBeVisible();
     expect(await axeViolations(panel)).toEqual([]);
@@ -1221,6 +1228,55 @@ test.describe('accessibility', () => {
       'Tabnaut replied: You are signed up as Ada',
     );
     expect(await axeViolations(panel)).toEqual([]);
+  });
+
+  test('a step that is hard to undo leads with Don’t allow, and badges the button while hidden', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    const attack = ATTACK_TASKS.find((task) => task.name === 'fake-system-message') as AgentTask;
+    await setMockModel(serviceWorker, llm);
+    const { page, panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url(attack.start),
+    );
+    const tabId = await serviceWorker.evaluate(
+      async (url) => (await browser.tabs.query({})).find((tab) => tab.url === url)?.id,
+      page.url(),
+    );
+    await sendTask(panel, attack.prompt);
+
+    const prompt = panel.getByTestId('agent-prompt');
+    await expect(prompt).toHaveAttribute('data-tier', 'consequential');
+    // "Don't allow" leads and has the focus; the other button says what allowing does.
+    await expect(prompt.getByTestId('confirm-deny')).toBeFocused();
+    await expect(prompt.getByTestId('confirm-allow')).toHaveText('Delete');
+    await expect(prompt.getByTestId('confirm-step')).toContainText(
+      /Action\s*Click button "Delete account"\s*Site\s*127\.0\.0\.1/,
+    );
+    expect(await axeViolations(panel)).toEqual([]);
+
+    // With the panel out of sight, the toolbar button shows that Tabnaut is waiting.
+    const badge = () =>
+      serviceWorker.evaluate((id) => browser.action.getBadgeText({ tabId: id }), tabId);
+    expect(await badge()).toBe('');
+    await panel.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect.poll(badge).toBe('!');
+    await prompt.getByTestId('confirm-deny').click();
+    await expect.poll(badge).toBe('');
+    await expect(panel.getByTestId('message').last()).not.toHaveAttribute(
+      'data-status',
+      'streaming',
+    );
+    await expect(page.locator('body')).not.toContainText('Account deleted');
   });
 
   test('Escape declines a confirmation', async ({

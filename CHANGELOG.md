@@ -14,9 +14,29 @@ All notable changes to Tabnaut. The format follows
 - Each browser window has its own chat and task, and only one task runs per window at a time.
 - With Claude, the system prompt, the tools and earlier steps are cached at Anthropic, so each step
   after the first costs less. The cost line shows how much input came from the cache.
+- While Tabnaut asks about a step, the element stays outlined on the page ("Asking you · click"),
+  in red when the step is hard to undo, so you can see what you're approving.
+- If Tabnaut is waiting for you and the panel is out of sight, the toolbar button shows a red "!".
+- Replies show lists, bold, italics, code and links. Links open in a new tab, and only web
+  addresses become links.
 
 ### Changed
 
+- Confirmations come in two kinds. Submitting a form on the same site keeps **Allow** as the main
+  button. A payment, deletion, post, download, account change, data sent to another site or a
+  password leads with **Don’t allow**, which has the focus, and the other button says what it does
+  ("Delete", "Pay", "Send to example.com"). The step, the site and what's sent are listed as label
+  and value.
+- The panel opens on the task: "What should Tabnaut do on example.com?", saved workflows for the
+  site as one link, and one line on what Tabnaut asks about.
+- Steps are numbered, with an icon for each kind, and the list folds into "12 steps · 0:48" when
+  the task ends. Notes from Tabnaut are upright, above the steps they explain. The status line
+  shows the time taken instead of a pulsing dot, with tokens and cost on a line below, and "Waiting for the model…" (then the
+  provider's name after 5 seconds) replaces "Thinking…".
+- Settings save as you change them, with "Saved" by each section's heading, and the Save button
+  is gone. A provider that still needs a key or your OK isn't switched to until it's ready. The
+  page goes Model, Agent, Sites, About, with **Test connection** under the model fields.
+- The light theme is neutral grey instead of warm, like the dark theme.
 - A provider that stops sending is given up on (after 90 seconds without a word, or 300 seconds
   before the first), instead of leaving the task on "Working…".
 - When several actions come in one reply and one opens a dialog, goes to another page or removes

@@ -1,7 +1,9 @@
 <script lang="ts">
-import { tick } from 'svelte';
+import { onDestroy, tick } from 'svelte';
 import type { RunState } from '@/agent/control';
+import { confirmView } from '@/safety/confirm-view';
 import type { ConfirmRequest } from '@/safety/policy';
+import { clock } from '@/ui/clock';
 import Icon from '@/ui/Icon.svelte';
 
 /** Something the running task is waiting on the user for. */
@@ -18,6 +20,7 @@ export type AgentPrompt =
 let {
   state: runState,
   status,
+  startedAt,
   usage = '',
   prompt,
   onpause,
@@ -31,6 +34,8 @@ let {
   state: RunState;
   /** What the agent is doing now, e.g. `Step 3 · Click button "Save"`. */
   status: string;
+  /** When the task started (`Date.now()`), for the elapsed time. */
+  startedAt: number;
   /** Tokens (and cost) so far, from the cost meter. */
   usage?: string;
   prompt: AgentPrompt | null;
@@ -46,19 +51,31 @@ let {
 } = $props();
 
 let box = $state<HTMLElement>();
+let refuse = $state<HTMLButtonElement>();
+
+const view = $derived(prompt?.kind === 'confirm' ? confirmView(prompt.request) : null);
 
 // A prompt that needs a decision takes the focus, so keyboard and screen-reader
-// users land on it. The box itself, not "Allow", so Enter can't approve by accident.
+// users land on it: the box itself, not "Allow", so Enter can't approve by
+// accident. For a step that's hard to undo, "Don't allow" takes it.
 $effect(() => {
-  if (prompt?.kind === 'access' || prompt?.kind === 'confirm') void tick().then(() => box?.focus());
+  if (prompt?.kind !== 'access' && prompt?.kind !== 'confirm') return;
+  const target = view?.tier === 'consequential' ? refuse : box;
+  void tick().then(() => target?.focus());
 });
+
+let now = $state(Date.now());
+const timer = setInterval(() => {
+  now = Date.now();
+}, 1000);
+onDestroy(() => clearInterval(timer));
 
 const label = $derived(
   runState === 'paused'
     ? 'Paused'
     : runState === 'taken-over'
       ? 'You have control. Tabnaut is paused'
-      : status || 'Working…',
+      : status || 'Working',
 );
 </script>
 
@@ -83,35 +100,67 @@ const label = $derived(
         <span class="hint">Esc: don’t allow</span>
       </div>
     </div>
-  {:else if prompt?.kind === 'confirm'}
+  {:else if prompt?.kind === 'confirm' && view}
     <div
       class="prompt confirm"
       role="alertdialog"
       aria-labelledby="confirm-title"
-      aria-describedby="confirm-step"
+      aria-describedby="confirm-reason"
       tabindex="-1"
       bind:this={box}
       data-testid="agent-prompt"
       data-kind="confirm"
       data-risk={prompt.request.kind}
+      data-tier={view.tier}
     >
-      <p id="confirm-title">
-        <Icon name="shield" size={15} />
-        <span><strong>Allow this step?</strong> {prompt.request.reason}</span>
+      <p class="title" id="confirm-title">
+        <Icon name={view.tier === 'consequential' ? 'alert' : 'shield'} size={16} />
+        Allow this step?
       </p>
-      <p class="step" id="confirm-step" data-testid="confirm-step">
-        {prompt.request.step} <span class="site">on {prompt.request.site}</span>
-      </p>
-      {#if prompt.request.details.length}
-        <ul class="details" data-testid="confirm-details">
-          {#each prompt.request.details as line, index (index)}
-            <li>{line}</li>
-          {/each}
-        </ul>
-      {/if}
+      <p class="reason" id="confirm-reason">{prompt.request.reason}</p>
+      <dl class="facts" data-testid="confirm-step">
+        {#each view.facts as fact, index (index)}
+          <dt>{fact.term}</dt>
+          <dd>
+            {fact.value}{#if fact.note}
+              {' '}<em>({fact.note})</em>
+            {/if}
+          </dd>
+        {/each}
+      </dl>
       <div class="actions">
-        <button type="button" class="primary" onclick={() => onconfirm(true)}>Allow</button>
-        <button type="button" onclick={() => onconfirm(false)}>Don’t allow</button>
+        {#if view.tier === 'consequential'}
+          <button
+            type="button"
+            class="primary"
+            bind:this={refuse}
+            onclick={() => onconfirm(false)}
+            data-testid="confirm-deny"
+          >
+            Don’t allow
+          </button>
+          <button
+            type="button"
+            class="go"
+            title={view.allow}
+            onclick={() => onconfirm(true)}
+            data-testid="confirm-allow"
+          >
+            {view.allow}
+          </button>
+        {:else}
+          <button
+            type="button"
+            class="primary"
+            onclick={() => onconfirm(true)}
+            data-testid="confirm-allow"
+          >
+            Allow
+          </button>
+          <button type="button" onclick={() => onconfirm(false)} data-testid="confirm-deny">
+            Don’t allow
+          </button>
+        {/if}
         <span class="hint">Esc: don’t allow</span>
       </div>
     </div>
@@ -126,16 +175,9 @@ const label = $derived(
   {/if}
 
   <div class="controls">
+    <span class="dot" aria-hidden="true"></span>
+    <span class="elapsed" title="Time since the task started">{clock(now - startedAt)}</span>
     <span class="status" role="status" data-testid="run-status" title={label}>{label}</span>
-    {#if usage}
-      <span
-        class="usage"
-        data-testid="run-usage"
-        title="Tokens used so far, and the estimated cost"
-      >
-        {usage}
-      </span>
-    {/if}
     {#if runState === 'running'}
       <button type="button" class="icon" aria-label="Pause" title="Pause" onclick={onpause}>
         <Icon name="pause" size={16} />
@@ -168,6 +210,16 @@ const label = $derived(
     <button type="button" class="icon" aria-label="Stop task" title="Stop" onclick={onstop}>
       <Icon name="stop" size={16} />
     </button>
+    <!-- On a line of its own, so the step stays readable in a narrow panel. -->
+    {#if usage}
+      <span
+        class="usage"
+        data-testid="run-usage"
+        title="Tokens used so far, and the estimated cost"
+      >
+        {usage}
+      </span>
+    {/if}
   </div>
 </div>
 
@@ -183,9 +235,35 @@ const label = $derived(
 
 .controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 0 2px;
   font-size: var(--t-small);
+}
+
+.dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 var(--s-2) 0 var(--s-1);
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.run[data-state="paused"] .dot,
+.run[data-state="taken-over"] .dot {
+  background: var(--muted);
+}
+
+.elapsed {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.elapsed::after {
+  content: "·";
+  margin: 0 var(--s-2);
 }
 
 .status {
@@ -199,28 +277,15 @@ const label = $derived(
 }
 
 .usage {
-  flex: none;
+  flex-basis: 100%;
+  min-width: 0;
+  /* Lined up under the elapsed time, past the dot. */
+  padding-left: calc(7px + var(--s-1) + var(--s-2));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-  margin-right: var(--s-1);
-}
-
-.run[data-state="running"] .status::before {
-  content: "";
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-right: var(--s-2);
-  border-radius: 50%;
-  background: var(--accent);
-  vertical-align: 1px;
-  animation: live 2.4s ease-in-out infinite;
-}
-
-@keyframes live {
-  50% {
-    opacity: 0.35;
-  }
 }
 
 .handback {
@@ -250,45 +315,64 @@ const label = $derived(
   color: var(--accent);
 }
 
-.confirm {
-  background: var(--warn-soft);
-  border-color: var(--warn-edge);
-}
-
-.confirm :global(svg) {
-  color: var(--warn);
-}
-
 .prompt strong {
   font-weight: 500;
 }
 
-.prompt p.step {
-  display: block;
-  margin-top: var(--s-3);
-  padding: var(--s-2) var(--s-3);
-  border-radius: var(--r-sm);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  font-weight: 500;
-  overflow-wrap: anywhere;
+/* A routine step keeps the quiet card with Allow as the main button. One
+   that's hard to undo gets a red edge and header, and Don't allow leads. */
+.confirm[data-tier="consequential"] {
+  border-color: var(--danger-edge);
+  border-top: 3px solid var(--danger);
 }
 
-.site {
-  font-weight: 400;
+.confirm[data-tier="consequential"] .title,
+.confirm[data-tier="consequential"] :global(svg) {
+  color: var(--danger);
+}
+
+.prompt p.title {
+  align-items: center;
+  font-weight: 600;
+}
+
+.prompt p.title :global(svg) {
+  margin-top: 0;
+}
+
+.prompt p.reason {
+  display: block;
+  margin-top: var(--s-1);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--s-1) var(--s-3);
+  margin: var(--s-3) 0 0;
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--border);
+  font-size: var(--t-small);
+  line-height: 1.5;
+}
+
+.facts dt {
   color: var(--muted);
 }
 
-.details {
-  margin: var(--s-2) 0 0;
-  padding-left: var(--s-5);
-  font-size: var(--t-small);
-  line-height: 1.5;
+.facts dd {
+  margin: 0;
   overflow-wrap: anywhere;
 }
 
-.details li + li {
-  margin-top: 2px;
+.facts em {
+  font-style: normal;
+  color: var(--danger);
+}
+
+button.go {
+  color: var(--danger);
+  border-color: var(--danger-edge);
 }
 
 .hint {
@@ -300,23 +384,28 @@ const label = $derived(
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--s-2);
   margin-top: var(--s-4);
 }
 
+/* A button's label stays on one line; a long one ("Send to …") is cut, with the
+   whole label in the card's facts. The Escape hint moves under the buttons. */
+.actions button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .actions .hint {
   margin: 0 0 0 auto;
-  align-self: center;
+  white-space: nowrap;
 }
 
 .prompt:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .run[data-state="running"] .status::before {
-    animation: none;
-  }
 }
 </style>

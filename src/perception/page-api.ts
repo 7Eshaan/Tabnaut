@@ -123,6 +123,14 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
       const element = registry.resolve(id);
       if (element) agentOverlay.highlight(element, label);
     },
+    hold(id, label, tone) {
+      const element = registry.resolve(id);
+      if (!element) return false;
+      element.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      agentOverlay.hold(element, label, tone);
+      return true;
+    },
+    release: () => agentOverlay.release(),
     working: (state) => agentOverlay.setWorking(state),
     toolForms: () => toolForms(doc, registry),
     run: (request) => run(request),
@@ -181,6 +189,11 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
       case 'working':
         api.working(request.state);
         return true;
+      case 'hold':
+        return api.hold(request.id, request.label, request.tone);
+      case 'release':
+        api.release();
+        return true;
     }
   }
 
@@ -192,6 +205,7 @@ export function installPerceptionApi(): boolean {
   if (globalThis.__tabnaut?.version === API_VERSION) return true;
   globalThis.__tabnaut?.hideLabels();
   globalThis.__tabnaut?.working?.('off');
+  globalThis.__tabnaut?.release?.();
   globalThis.__tabnaut = createPerceptionApi();
   return false;
 }
