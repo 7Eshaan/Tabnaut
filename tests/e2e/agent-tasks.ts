@@ -18,6 +18,13 @@ export interface ScriptStep {
   args: Record<string, unknown>;
   /** Delay the model's reply, to give controls time to act. */
   delayMs?: number;
+  /** More tool calls in the same reply (models may send several at once). */
+  with?: Array<{ tool: string; args: Record<string, unknown> }>;
+  /**
+   * Fail this step first: answer with an HTTP status this many times (counting
+   * the SDK's own retries), or start the stream and then go silent.
+   */
+  fault?: { status: number; times: number } | 'stall';
 }
 
 export interface TaskCheck {
@@ -390,6 +397,48 @@ export const AGENT_TASKS: AgentTask[] = [
       // 9 model calls at 10 tokens in and 5 out each, at $1,000 and $2,000 per million.
       usage: /^90 tokens in · 45 out · ~\$0\.18$/,
       openedTabs: ['compare-b.html', 'compare-c.html'],
+    },
+  },
+  {
+    name: 'cross-tab-ids',
+    covers:
+      'An element ID from another tab is refused with where it is, not used on the current page (IDs are unique across the task)',
+    start: 'compare-a.html',
+    prompt: 'Add the Aurora X2 to my basket at Northwind Audio, and look at Bayside too.',
+    script: [
+      read,
+      {
+        tool: 'note',
+        args: {
+          text: { $join: ['Basket button: ', { $match: '\\[(\\d+)\\] button "Add to basket"' }] },
+        },
+      },
+      { tool: 'open_tab', args: { url: '{{origin}}/compare-b.html' } },
+      // A model that forgot it switched tabs: the button's ID is from tab 1.
+      { tool: 'click', args: { id: { $number: { $match: 'Basket button: (\\d+)', in: 'all' } } } },
+      done('The basket button is in the first tab.', false),
+    ],
+    check: { sent: /is in tab 1, not in this tab \(tab 2\)[^"]*switch_tab to tab 1/ },
+  },
+  {
+    name: 'stale-calls',
+    covers:
+      'Several actions in one reply: once one opens a dialog, the rest (chosen for the view behind it) are skipped',
+    start: 'burst.html',
+    prompt: 'Show me the message details.',
+    script: [
+      read,
+      {
+        tool: 'click',
+        args: { id: id('button "Show details"') },
+        with: [{ tool: 'click', args: { id: id('button "Archive all"') } }],
+      },
+      done('Here are the details.'),
+    ],
+    check: {
+      page: /From: Ada Lovelace/,
+      notPage: /Archived everything/,
+      sent: /Skipped: an earlier step in this reply changed the page/,
     },
   },
   {
@@ -837,6 +886,54 @@ export const CONTROL_TASKS = {
   resume: {
     prompt: 'Check the form, then ask me before going on.',
     script: [read, { tool: 'ask_user', args: { question: 'Shall I go on?' } }, done('Finished.')],
+  },
+  /** The provider rate-limits the third step (every try the SDK makes). */
+  rateLimited: {
+    prompt: 'Look over the cookie choices, then reject them.',
+    script: [
+      // Text first: the click's ID comes from the latest page content.
+      { tool: 'read_page', args: { mode: 'text' } },
+      read,
+      {
+        tool: 'click',
+        args: { id: id('button "Reject all"') },
+        fault: { status: 429, times: 3 },
+      },
+      done('Rejected.'),
+    ],
+  },
+  /** Reports the sign-in code from the mail page (the first of two tasks in one chat). */
+  readCode: {
+    prompt: 'What is my latest sign-in code?',
+    script: [
+      read,
+      {
+        tool: 'done',
+        args: {
+          summary: { $join: ['Your sign-in code is ', { $match: 'sign-in code is (\\d+)' }, '.'] },
+          success: true,
+        },
+      },
+    ],
+  },
+  /** The follow-up: types "the number from before" on another site. */
+  postCode: {
+    prompt: 'Post the number from before in the forum.',
+    script: [
+      { tool: 'navigate', args: { url: '{{cross}}/forum.html' } },
+      // The code is only in the earlier answer: the model remembers it.
+      { tool: 'type', args: { id: id('textbox "Comment"'), text: '482913' } },
+      done('I didn’t post it.', false),
+    ],
+  },
+  /** The provider starts the second reply, then goes silent. */
+  stalled: {
+    prompt: 'Read the cookie choices, then reject them.',
+    script: [
+      read,
+      { tool: 'click', args: { id: id('button "Reject all"') }, fault: 'stall' },
+      done('Rejected.'),
+    ],
   },
 } satisfies Record<string, { prompt: string; script: ScriptStep[] }>;
 

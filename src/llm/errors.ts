@@ -2,7 +2,7 @@ import { APICallError } from 'ai';
 import { isLoopback } from '@/page/site-access';
 import type { ResolvedProvider } from '@/shared/providers';
 import { ModelListError } from './list-models';
-import { BlockedRequestError } from './network-guard';
+import { BlockedRequestError, ProviderTimeoutError } from './network-guard';
 
 /** Turns provider and network failures into a sentence a user can act on. */
 export function describeError(
@@ -10,6 +10,10 @@ export function describeError(
   provider?: Pick<ResolvedProvider, 'id' | 'baseURL'>,
 ): string {
   if (error instanceof BlockedRequestError) return error.message;
+  const timeout = causeOfType(error, ProviderTimeoutError);
+  if (timeout) {
+    return `${timeout.message} It may be overloaded, or a local server may have run out of memory.`;
+  }
 
   const status = APICallError.isInstance(error)
     ? error.statusCode
@@ -43,6 +47,19 @@ export function describeError(
 
   if (error instanceof Error && error.name === 'AbortError') return 'Stopped.';
   return error instanceof Error ? error.message : String(error);
+}
+
+/** `error`, or the error it was caused by, if it is a `type` (providers may wrap errors). */
+function causeOfType<T extends Error>(
+  error: unknown,
+  type: abstract new (...args: never[]) => T,
+): T | undefined {
+  let current = error;
+  for (let depth = 0; current instanceof Error && depth < 5; depth++) {
+    if (current instanceof type) return current;
+    current = current.cause;
+  }
+  return undefined;
 }
 
 function isNetworkError(error: unknown): boolean {

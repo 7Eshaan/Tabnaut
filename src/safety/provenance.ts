@@ -66,9 +66,60 @@ export interface ForeignData {
   sample: string;
 }
 
+/** What a Provenance knows, as plain data for the checkpoint. */
+export interface ProvenanceState {
+  user: string;
+  sites: Array<[origin: string, text: string]>;
+}
+
 export class Provenance {
   #user = '';
   readonly #sites = new Map<string, string>();
+
+  /** A Provenance that knows what a saved one knew (a resumed task). */
+  static restore(state: ProvenanceState | undefined): Provenance {
+    const provenance = new Provenance();
+    if (!state || typeof state.user !== 'string' || !Array.isArray(state.sites)) return provenance;
+    provenance.#user = state.user;
+    for (const entry of state.sites) {
+      if (Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1] === 'string') {
+        provenance.#sites.set(entry[0], entry[1]);
+      }
+    }
+    return provenance;
+  }
+
+  /**
+   * As plain data, in at most about `maxChars` characters: when it must be
+   * cut, each site keeps its newest text.
+   */
+  save(maxChars = Number.POSITIVE_INFINITY): ProvenanceState {
+    const sites = [...this.#sites];
+    const room = Math.max(0, maxChars - this.#user.length);
+    const total = sites.reduce((sum, [, text]) => sum + text.length, 0);
+    if (total <= room) return { user: this.#user, sites };
+    const each = Math.floor(room / Math.max(1, sites.length));
+    return {
+      user: this.#user,
+      sites: sites.map(([origin, text]) => [origin, each > 0 ? text.slice(-each) : '']),
+    };
+  }
+
+  /**
+   * The distinctive pieces of `text` that each site showed, leaving out what
+   * the user wrote. A task's answer keeps these, so a later task that is asked
+   * to send "that number" somewhere still knows where it came from.
+   */
+  sourcesOf(text: string): Record<string, string[]> {
+    const sources: Record<string, string[]> = {};
+    for (const piece of distinctivePieces(text)) {
+      if (contains(this.#user, piece)) continue;
+      for (const [origin, seen] of this.#sites) {
+        if (contains(seen, piece)) sources[origin] = [...(sources[origin] ?? []), piece];
+      }
+    }
+    return sources;
+  }
 
   /** Text the user wrote (the task, answers to questions). It may go anywhere. */
   addUser(text: string): void {

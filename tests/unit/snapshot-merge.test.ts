@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { IdMap, mergeFrames } from '@/perception/merge';
+import { IdCounter, IdMap, mergeFrames } from '@/perception/merge';
 import type { ControlNode, FrameNode, FrameSnapshot, SnapNode } from '@/perception/types';
 
 const viewport = (width = 1000, height = 800) => ({
@@ -44,6 +44,17 @@ const iframe = (url: string, extra: Partial<FrameNode> = {}): FrameNode => ({
 });
 
 describe('IdMap', () => {
+  it('never gives two tabs the same ID when they share a counter', () => {
+    const counter = new IdCounter();
+    const first = new IdMap(counter);
+    const second = new IdMap(counter);
+    const a = first.idFor({ frameId: 0, documentKey: 'a', localId: 1 });
+    const b = second.idFor({ frameId: 0, documentKey: 'b', localId: 1 });
+    expect(a).not.toBe(b);
+    // An ID from the other tab doesn't resolve here, so clicking it fails instead of landing.
+    expect(second.resolve(a)).toBeUndefined();
+  });
+
   it('gives the same element the same ID and new documents new IDs', () => {
     const ids = new IdMap();
     const a = ids.idFor({ frameId: 0, documentKey: 'doc1', localId: 1 });

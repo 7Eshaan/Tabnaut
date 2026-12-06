@@ -218,8 +218,12 @@ export class ChangeWatch {
     }
   }
 
-  /** Stops watching and describes the changes. */
-  finish(): { changed: boolean; effects: string[] } {
+  /**
+   * Stops watching and describes the changes. `moved` means what the agent
+   * saw before is gone: another address, a dialog opened or closed, or
+   * content removed, so IDs it chose earlier may now point somewhere else.
+   */
+  finish(): { changed: boolean; effects: string[]; moved: boolean } {
     this.#observer.takeRecords();
     this.#observer.disconnect();
     const effects: string[] = [];
@@ -249,7 +253,12 @@ export class ChangeWatch {
     const scrolled = this.#scrollKey() !== this.#scroll;
     const changed =
       effects.length > 0 || stateChanged || focusChanged || scrolled || this.#mutations > 0;
-    return { changed, effects };
+    const moved =
+      url !== this.#url ||
+      modal !== this.#modal ||
+      (target !== null && !target.isConnected) ||
+      this.#removed > 0;
+    return { changed, effects, moved };
   }
 }
 
@@ -609,6 +618,63 @@ export interface ActorDeps {
   registry: ElementRegistry;
 }
 
+/** Carries out `action` on `element` (or the focused element), without watching for changes. */
+function actOn(doc: Document, element: Element | null, action: PageAction): ActionResult {
+  switch (action.type) {
+    case 'click': {
+      if (!element) return fail('No element to click.');
+      if (isDisabled(element)) return fail(`${describe(element)} is disabled.`);
+      const point = targetPoint(element);
+      dispatchClick(element, point.x, point.y);
+      const clicked: ActionResult = {
+        ok: true,
+        message: `Clicked ${describe(element)}.`,
+        changed: false,
+      };
+      if (point.covered) {
+        clicked.message += ` Note: ${point.covered} was on top of it; if nothing happened, close that first.`;
+      }
+      return clicked;
+    }
+    case 'type': {
+      if (!element) return fail('No element to type into.');
+      const field = editableIn(element);
+      if (!field) {
+        return fail(
+          `${describe(element)} isn't a text field. Use click for buttons and checkboxes, select for dropdowns.`,
+        );
+      }
+      if (isSensitive(field)) {
+        return fail(
+          'Tabnaut never types into password, payment or one-time-code fields. Ask the user to fill this one in.',
+        );
+      }
+      if (isDisabled(field) || (field as HTMLInputElement).readOnly) {
+        return fail(`${describe(field)} can't be edited right now.`);
+      }
+      targetPoint(field);
+      return typeInto(field, action.text, action.clear ?? true);
+    }
+    case 'select':
+      if (!element) return fail('No element to choose from.');
+      targetPoint(element);
+      return selectOption(element, action.option);
+    case 'scroll':
+      return scroll(doc, element, action.direction);
+    case 'press_key': {
+      const chord = parseKeyChord(action.key);
+      if (!chord) {
+        return fail(`Unknown key "${action.key}". Use names like Enter, Tab, Escape, ArrowDown.`);
+      }
+      const target = element ?? deepActiveElement(doc) ?? doc.body;
+      if (element) (element as HTMLElement).focus?.({ preventScroll: true });
+      return pressKey(doc, target, chord);
+    }
+    default:
+      return fail('Unknown action.');
+  }
+}
+
 /** Runs one action and reports the outcome. */
 export async function performAction(
   { doc, registry }: ActorDeps,
@@ -621,78 +687,26 @@ export async function performAction(
     );
   }
 
-  let result: ActionResult;
   let watchTarget = element;
   if (action.type === 'type' && element) watchTarget = editableIn(element) ?? element;
   if (action.type === 'press_key' && !element) watchTarget = deepActiveElement(doc);
   const watch = new ChangeWatch(doc, watchTarget);
 
+  let result: ActionResult;
   try {
-    switch (action.type) {
-      case 'click': {
-        if (!element) return fail('No element to click.');
-        if (isDisabled(element)) return fail(`${describe(element)} is disabled.`);
-        const point = targetPoint(element);
-        dispatchClick(element, point.x, point.y);
-        result = { ok: true, message: `Clicked ${describe(element)}.`, changed: false };
-        if (point.covered) {
-          result.message += ` Note: ${point.covered} was on top of it; if nothing happened, close that first.`;
-        }
-        break;
-      }
-      case 'type': {
-        if (!element) return fail('No element to type into.');
-        const field = editableIn(element);
-        if (!field) {
-          return fail(
-            `${describe(element)} isn't a text field. Use click for buttons and checkboxes, select for dropdowns.`,
-          );
-        }
-        if (isSensitive(field)) {
-          return fail(
-            'Tabnaut never types into password, payment or one-time-code fields. Ask the user to fill this one in.',
-          );
-        }
-        if (isDisabled(field) || (field as HTMLInputElement).readOnly) {
-          return fail(`${describe(field)} can't be edited right now.`);
-        }
-        targetPoint(field);
-        result = typeInto(field, action.text, action.clear ?? true);
-        break;
-      }
-      case 'select':
-        if (!element) return fail('No element to choose from.');
-        targetPoint(element);
-        result = selectOption(element, action.option);
-        break;
-      case 'scroll':
-        result = scroll(doc, element, action.direction);
-        break;
-      case 'press_key': {
-        const chord = parseKeyChord(action.key);
-        if (!chord) {
-          return fail(`Unknown key "${action.key}". Use names like Enter, Tab, Escape, ArrowDown.`);
-        }
-        const target = element ?? deepActiveElement(doc) ?? doc.body;
-        if (element) (element as HTMLElement).focus?.({ preventScroll: true });
-        result = pressKey(doc, target, chord);
-        break;
-      }
-      default:
-        return fail('Unknown action.');
-    }
+    result = actOn(doc, element, action);
   } catch (error) {
-    watch.finish();
-    return fail(`The action failed: ${error instanceof Error ? error.message : String(error)}`);
+    result = fail(`The action failed: ${error instanceof Error ? error.message : String(error)}`);
   }
-
+  // Every way out stops the watcher, failures included.
   if (!result.ok) {
     watch.finish();
     return result;
   }
   await watch.settle();
-  const { changed, effects } = watch.finish();
+  const { changed, effects, moved } = watch.finish();
   result.changed = result.changed || changed;
+  if (moved) result.moved = true;
   if (effects.length) result.message += ` ${effects.join(' ')}`;
   else if (!result.changed && (action.type === 'click' || action.type === 'press_key')) {
     result.message += ' Nothing visible changed.';

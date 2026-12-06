@@ -312,7 +312,14 @@ export class PageActor {
     });
     const after = settled?.result as ActionResult | null | undefined;
     const message = [done, after?.message].filter(Boolean).join(' ');
-    return { value: { ok: true, changed: after?.changed ?? true, message } };
+    return {
+      value: {
+        ok: true,
+        changed: after?.changed ?? true,
+        ...(after?.moved ? { moved: true } : {}),
+        message,
+      },
+    };
   }
 
   async highlight(

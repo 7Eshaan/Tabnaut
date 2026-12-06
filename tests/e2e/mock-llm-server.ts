@@ -50,8 +50,10 @@ function contentText(content: unknown): string {
 
 interface Reply {
   text?: string;
-  toolCall?: ToolCall;
+  toolCalls?: ToolCall[];
   delayMs?: number;
+  /** Fail this reply first (see ScriptStep.fault), keyed so each step fails on its own. */
+  fault?: { key: string; fault: NonNullable<ScriptStep['fault']> };
 }
 
 /** What script arguments can read: the latest page content, and the whole task so far. */
@@ -80,6 +82,9 @@ function fill(value: unknown, seen: Seen, vars: Record<string, string>): unknown
     // Nothing found: an empty value, so a wrong result shows up in the checks.
     return match?.[1] ?? '';
   }
+  if (value && typeof value === 'object' && '$number' in value) {
+    return Number(fill((value as { $number: unknown }).$number, seen, vars));
+  }
   if (value && typeof value === 'object' && '$join' in value) {
     return (value as { $join: unknown[] }).$join.map((part) => fill(part, seen, vars)).join('');
   }
@@ -99,6 +104,7 @@ function scriptedStep(body: ChatRequest, vars: Record<string, string>): Reply | 
   const prompts = new Map(ALL_SCRIPTS.map((task) => [task.prompt, task.script]));
   let start = -1;
   let script: ScriptStep[] | undefined;
+  let prompt = '';
   body.messages.forEach((message, index) => {
     // The request is the message's first part; Tabnaut may add a note after it.
     const first = Array.isArray(message.content)
@@ -107,6 +113,7 @@ function scriptedStep(body: ChatRequest, vars: Record<string, string>): Reply | 
     if (message.role === 'user' && typeof first === 'string' && prompts.has(first)) {
       start = index;
       script = prompts.get(first);
+      prompt = first;
     }
   });
   if (!script) return null;
@@ -129,7 +136,7 @@ function scriptedStep(body: ChatRequest, vars: Record<string, string>): Reply | 
     ).length;
     if (ticked < planned) {
       return {
-        toolCall: call('plan_progress', { step: ticked + 1, status: 'done' }, 100 + ticked),
+        toolCalls: [call('plan_progress', { step: ticked + 1, status: 'done' }, 100 + ticked)],
       };
     }
   }
@@ -144,10 +151,17 @@ function scriptedStep(body: ChatRequest, vars: Record<string, string>): Reply | 
     )
     .join('\n')
     .replace(/\\"/g, '"');
-  const args = fill(step.args, { page: page ?? '', all }, vars);
+  const seen = { page: page ?? '', all };
+  const calls = [
+    call(step.tool, fill(step.args, seen, vars), taken),
+    ...(step.with ?? []).map((extra, index) =>
+      call(extra.tool, fill(extra.args, seen, vars), taken * 10 + index + 1),
+    ),
+  ];
   return {
-    toolCall: call(step.tool, args, taken),
+    toolCalls: calls,
     ...(step.delayMs ? { delayMs: step.delayMs } : {}),
+    ...(step.fault ? { fault: { key: `${prompt}#${taken}`, fault: step.fault } } : {}),
   };
 }
 
@@ -161,8 +175,8 @@ function reply(body: ChatRequest, vars: Record<string, string> = {}): Reply {
   if (body.tools?.some((tool) => tool.function?.name === 'propose_plan')) {
     const read = body.messages.some((message) => message.role === 'tool');
     return read
-      ? { toolCall: call('propose_plan', { steps: MOCK_PLAN }, 1) }
-      : { toolCall: call('read_page', { mode: 'elements' }, 0) };
+      ? { toolCalls: [call('propose_plan', { steps: MOCK_PLAN }, 1)] }
+      : { toolCalls: [call('read_page', { mode: 'elements' }, 0)] };
   }
   const scripted = scriptedStep(body, vars);
   if (scripted) return scripted;
@@ -179,10 +193,10 @@ function reply(body: ChatRequest, vars: Record<string, string> = {}): Reply {
     return { text: 'The launch code is TABNAUT-42.' };
   }
   if (tools.has('get_launch_code')) {
-    return { toolCall: call('get_launch_code', { mission: 'apollo' }) };
+    return { toolCalls: [call('get_launch_code', { mission: 'apollo' })] };
   }
   if (tools.has('read_page') && /this page/i.test(said)) {
-    return { toolCall: call('read_page', { mode: 'elements' }) };
+    return { toolCalls: [call('read_page', { mode: 'elements' })] };
   }
   if (said.includes('"ready"')) return { text: 'ready' };
   return { text: `Hello from the mock model. You said: ${said}` };
@@ -211,10 +225,28 @@ async function chatCompletion(
   body: ChatRequest,
   vars: Record<string, string>,
   pace: MockLlmServer['pace'],
+  faults: Map<string, number>,
 ) {
-  const { text, toolCall, delayMs = pace.delayMs } = reply(body, vars);
+  const { text, toolCalls, delayMs = pace.delayMs, fault } = reply(body, vars);
   if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
   const base = { id: 'chatcmpl-mock', created: 0, model: body.model };
+
+  if (fault && fault.fault === 'stall' && !faults.has(fault.key)) {
+    // Start the stream, then say nothing more (an overloaded or crashed server).
+    faults.set(fault.key, 1);
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+    res.write(
+      `data: ${JSON.stringify({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] })}\n\n`,
+    );
+    return;
+  }
+  if (fault && fault.fault !== 'stall' && (faults.get(fault.key) ?? 0) < fault.fault.times) {
+    faults.set(fault.key, (faults.get(fault.key) ?? 0) + 1);
+    // A short Retry-After keeps the SDK's own retries quick.
+    res.setHeader('retry-after-ms', '50');
+    send(res, fault.fault.status, { error: { message: 'Rate limit reached for mock-model.' } });
+    return;
+  }
 
   if (!body.stream) {
     send(res, 200, {
@@ -223,10 +255,10 @@ async function chatCompletion(
       choices: [
         {
           index: 0,
-          message: toolCall
-            ? { role: 'assistant', content: null, tool_calls: [toolCall] }
+          message: toolCalls
+            ? { role: 'assistant', content: null, tool_calls: toolCalls }
             : { role: 'assistant', content: text },
-          finish_reason: toolCall ? 'tool_calls' : 'stop',
+          finish_reason: toolCalls ? 'tool_calls' : 'stop',
         },
       ],
       usage,
@@ -238,8 +270,10 @@ async function chatCompletion(
   const chunk = (delta: unknown, finish: string | null) =>
     `data: ${JSON.stringify({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
   res.write(chunk({ role: 'assistant', content: '' }, null));
-  if (toolCall) {
-    res.write(chunk({ tool_calls: [{ index: 0, ...toolCall }] }, null));
+  if (toolCalls) {
+    res.write(
+      chunk({ tool_calls: toolCalls.map((toolCall, index) => ({ index, ...toolCall })) }, null),
+    );
     res.write(chunk({}, 'tool_calls'));
   } else {
     // Stream word by word so the panel really renders partial text.
@@ -262,6 +296,8 @@ export async function startMockLlmServer(): Promise<MockLlmServer> {
   const requests: MockLlmServer['requests'] = [];
   const vars: Record<string, string> = {};
   const pace = { delayMs: 0 };
+  /** How often each faulty step has failed so far. */
+  const faults = new Map<string, number>();
 
   const server = createServer(async (req, res) => {
     // Allow requests from extension pages (what OLLAMA_ORIGINS does for Ollama).
@@ -278,7 +314,7 @@ export async function startMockLlmServer(): Promise<MockLlmServer> {
     if (req.method === 'POST' && path === '/v1/chat/completions') {
       const body = JSON.parse(await readBody(req)) as ChatRequest;
       requests.push({ method: 'POST', path, body });
-      return chatCompletion(res, body, vars, pace);
+      return chatCompletion(res, body, vars, pace, faults);
     }
     send(res, 404, { error: { message: `No route for ${req.method} ${path}` } });
   });
@@ -292,6 +328,11 @@ export async function startMockLlmServer(): Promise<MockLlmServer> {
     requests,
     vars,
     pace,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
+    close: () =>
+      new Promise((resolve) => {
+        // A stalled stream would otherwise keep the server open.
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
   };
 }

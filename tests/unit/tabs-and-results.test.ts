@@ -28,9 +28,12 @@ describe('TaskTabs', () => {
     expect(tabs.opened).toBe(2);
     tabs.select(3);
     tabs.remove(3);
-    expect(tabs.current.label).toBe(1);
+    expect(tabs.current?.label).toBe(1);
     expect(tabs.add(43).label).toBe(4);
     expect(tabs.byId(41)?.label).toBe(2);
+    // With every tab gone there is no current tab (the task ends), not a crash.
+    for (const tab of [...tabs.all]) tabs.remove(tab.label);
+    expect(tabs.current).toBeNull();
   });
 
   it('restores from a checkpoint', () => {
@@ -41,7 +44,7 @@ describe('TaskTabs', () => {
       ],
       current: 3,
     });
-    expect(tabs.current.id).toBe(9);
+    expect(tabs.current?.id).toBe(9);
     expect(tabs.add(10).label).toBe(4);
     expect(tabs.state.current).toBe(3);
   });

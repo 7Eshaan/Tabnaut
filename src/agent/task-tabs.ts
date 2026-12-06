@@ -42,8 +42,9 @@ export class TaskTabs {
     return this.#tabs;
   }
 
-  get current(): TaskTab {
-    return this.byLabel(this.#current) ?? (this.#tabs[0] as TaskTab);
+  /** The tab the task works in; null once all of its tabs are closed. */
+  get current(): TaskTab | null {
+    return this.byLabel(this.#current) ?? this.#tabs[0] ?? null;
   }
 
   /** How many tabs this task opened that are still open. */

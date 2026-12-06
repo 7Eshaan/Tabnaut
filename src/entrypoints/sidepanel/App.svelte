@@ -3,14 +3,17 @@ import { onMount, tick } from 'svelte';
 import { BrowserHost } from '@/agent/browser-host';
 import {
   type AgentCheckpoint,
+  type CheckpointEnd,
   clearCheckpoint,
   loadCheckpoint,
+  markCheckpoint,
   saveCheckpoint,
 } from '@/agent/checkpoint';
 import { RunControl, type RunState } from '@/agent/control';
 import { describeStep } from '@/agent/describe';
 import { type AgentOutcome, MAX_STEPS, runAgent, type StepEvent } from '@/agent/loop';
 import { planNote, planTask, planTools } from '@/agent/plan';
+import { CONTINUE_NOTE, RESUME_NOTE, RETRY_NOTE } from '@/agent/prompt';
 import icon from '@/assets/icon.svg';
 import { loadChat, saveChat } from '@/chat/chat-store';
 import type { ChatActivity, ChatMessage } from '@/chat/types';
@@ -18,7 +21,7 @@ import { createModel } from '@/llm/create-model';
 import { describeError } from '@/llm/errors';
 import { addUsage, formatUsage, NO_USAGE, pricingFor } from '@/llm/pricing';
 import { PageActor } from '@/page/act-page';
-import { currentTab, watchCurrentTab } from '@/page/current-tab';
+import { currentTab, panelWindowId, watchCurrentTab } from '@/page/current-tab';
 import { PageReader } from '@/page/read-page';
 import {
   accessFor,
@@ -96,6 +99,16 @@ let planReview = $state<{ resolve: (steps: string[] | null) => void } | null>(nu
 let composer = $state<HTMLTextAreaElement>();
 /** Read out by screen readers when it changes (a reply finished, a task ended). */
 let announcement = $state('');
+/** The window this panel belongs to: each window keeps its own chat and task. */
+let windowId: number | null = null;
+/** Set while a request is being sent, so pressing Enter twice sends it once. */
+let starting = false;
+/**
+ * Settles once the panel knows its window and has loaded that window's chat
+ * and saved task. Nothing is added to the chat before then, or the load would
+ * replace it.
+ */
+let loaded: Promise<void> = Promise.resolve();
 
 const reader = new PageReader();
 const debuggerAccess = debuggerApi();
@@ -121,13 +134,15 @@ const browserLabel = { chrome: 'Chrome', firefox: 'Firefox' } as const;
 onMount(() => {
   void pingBackground();
   void loadSettings().then((loaded) => (settings = loaded));
-  void loadChat().then((loaded) => {
-    messages = loaded;
-    void scrollToEnd();
-  });
-  void loadCheckpoint().then((checkpoint) => {
-    if (!control) interrupted = checkpoint;
-  });
+  loaded = panelWindowId()
+    .then(async (id) => {
+      const [chat, checkpoint] = await Promise.all([loadChat(id), loadCheckpoint(id)]);
+      windowId = id;
+      messages = chat;
+      void scrollToEnd();
+      if (!control) interrupted = checkpoint;
+    })
+    .catch(() => undefined);
   void refreshAccess();
   void loadWorkflows().then((loaded) => (workflows = loaded));
   const stopWorkflows = watchWorkflows((changed) => (workflows = changed));
@@ -178,12 +193,24 @@ function openSettings() {
   void browser.runtime.openOptionsPage();
 }
 
-function newChat() {
-  control?.stop();
+/** Saves the conversation for this window. */
+function persistChat() {
+  if (windowId !== null) void saveChat(windowId, $state.snapshot(messages));
+}
+
+async function newChat() {
+  // Starting over would lose a running task: the button is disabled until it stops.
+  if (busy) return;
+  await loaded;
   messages = [];
   interrupted = null;
-  void saveChat([]);
-  void clearCheckpoint();
+  persistChat();
+  if (windowId !== null) void clearCheckpoint(windowId);
+}
+
+/** An assistant message saying why a request couldn't start. */
+function cannotStart(error: string): ChatMessage {
+  return { id: crypto.randomUUID(), role: 'assistant', text: '', status: 'error', error };
 }
 
 /** The first paragraph of a tool result: what happened, without the page. */
@@ -216,6 +243,7 @@ function updateActivity(live: ChatMessage, event: StepEvent, host: BrowserHost) 
       kind: event.tool === 'note' ? 'finding' : 'step',
       label,
       status: 'running',
+      ...(event.tool === 'note' ? { note: String(event.input.text ?? '') } : {}),
     };
     if (!['done', 'ask_user', 'propose_plan', 'plan_progress'].includes(event.tool)) {
       const steps = list.filter((entry) => entry.kind === 'step').length + 1;
@@ -228,6 +256,7 @@ function updateActivity(live: ChatMessage, event: StepEvent, host: BrowserHost) 
       label: previous?.label ?? event.tool,
       status: event.ok ? 'done' : 'error',
       detail: event.tool === 'done' ? undefined : outcomeOf(event.output),
+      ...(previous?.note ? { note: previous.note } : {}),
     };
     if (event.tool === 'ask_user') item = { ...item, ...(previous ?? {}), status: 'done' };
   } else {
@@ -258,14 +287,48 @@ interface StartOptions {
   tabId: number;
   /** The tab's address when the task was sent (where a saved workflow starts). */
   startUrl?: string;
-  resume?: Pick<AgentCheckpoint, 'messages' | 'steps' | 'tabs' | 'plan' | 'planProgress'>;
+  resume?: Pick<
+    AgentCheckpoint,
+    'messages' | 'steps' | 'tabs' | 'plan' | 'planProgress' | 'provenance'
+  > & {
+    /** Tabnaut's note on why it stopped, or the user's own message to continue with. */
+    next: { note: string } | { user: string };
+  };
   /** Run this saved workflow instead of asking the model from the start. */
   workflow?: Workflow;
   /** The values the user filled in for the workflow (already in its steps). */
   values?: FillInValues;
 }
 
-async function startRun({
+/**
+ * Runs a task, one at a time per window: a second panel in the same window
+ * can't start another that would share its saved state.
+ */
+async function startRun(options: StartOptions) {
+  if (!resolved.ok || control) return;
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  if (!locks || windowId === null) return runTask(options);
+  const ran = await locks.request(
+    `tabnaut-task:${windowId}`,
+    { ifAvailable: true },
+    async (lock) => {
+      if (!lock) return false;
+      await runTask(options);
+      return true;
+    },
+  );
+  if (!ran) {
+    messages = [
+      ...messages,
+      cannotStart(
+        'Tabnaut is already working on a task in this window, in another panel. Wait for it to finish, or stop it there.',
+      ),
+    ];
+    persistChat();
+  }
+}
+
+async function runTask({
   history,
   task,
   tabId,
@@ -292,8 +355,13 @@ async function startRun({
   messages = [...messages, reply];
   // Update the reactive copy, not the plain object above.
   const live = messages[messages.length - 1] as ChatMessage;
-  void saveChat($state.snapshot(messages));
+  persistChat();
   void scrollToEnd();
+  if (!resume) {
+    // A new task: fresh element IDs, and nothing left of an earlier task to resume.
+    reader.reset();
+    if (windowId !== null) await clearCheckpoint(windowId);
+  }
 
   const run = new RunControl();
   control = run;
@@ -302,10 +370,24 @@ async function startRun({
   runUsage = '';
   interrupted = null;
 
-  // Where text came from: the user's own messages may go anywhere.
-  const provenance = new Provenance();
-  for (const message of history) if (message.role === 'user') provenance.addUser(message.text);
+  // Where text came from: the user's own messages may go anywhere. A resumed
+  // task knows what it saw before, and earlier replies keep where their data came from.
+  const provenance = Provenance.restore(resume?.provenance);
+  for (const message of history) {
+    if (message.role === 'user') provenance.addUser(message.text);
+    for (const [origin, pieces] of Object.entries(message.sources ?? {})) {
+      provenance.addPage(origin, pieces.join('\n'));
+    }
+  }
   for (const value of Object.values(values)) provenance.addUser(value);
+
+  /** Says once that progress isn't being saved, so closing the panel would lose the task. */
+  let warnedUnsaved = false;
+  const unsaved = (why: string) => {
+    if (warnedUnsaved) return;
+    warnedUnsaved = true;
+    addActivity(live, { id: crypto.randomUUID(), kind: 'note', label: why, status: 'done' });
+  };
 
   // A new task's steps are recorded, so it can be saved as a workflow if it goes well.
   const recorder = resume || workflow ? null : new WorkflowRecorder();
@@ -420,21 +502,37 @@ async function startRun({
       history,
       host,
       control: run,
-      ...(resume ? { resume: { messages: resume.messages, steps: resume.steps } } : {}),
+      ...(resume
+        ? { resume: { messages: resume.messages, steps: resume.steps, next: resume.next } }
+        : {}),
       ...(notes.length ? { taskNote: notes.join('\n\n') } : {}),
       ...(plan ? { extraTools: planTools(plan, onProgress) } : {}),
       events: {
         ...events,
-        onCheckpoint: (saved, steps) =>
-          saveCheckpoint({
-            tabId,
-            tabs: host.tabs,
-            task,
-            messages: saved,
-            steps,
-            ...(plan ? { plan, planProgress: $state.snapshot(live.plan?.progress) ?? {} } : {}),
-            savedAt: Date.now(),
-          }),
+        onCheckpoint: async (saved, steps) => {
+          if (windowId === null) return;
+          const fits = await saveCheckpoint(
+            windowId,
+            {
+              tabId,
+              tabs: host.tabs,
+              task,
+              messages: saved,
+              steps,
+              ...(plan ? { plan, planProgress: $state.snapshot(live.plan?.progress) ?? {} } : {}),
+            },
+            provenance,
+          );
+          if (!fits) {
+            unsaved(
+              'This task is now too long to save, so it can’t be resumed if the panel closes.',
+            );
+          }
+        },
+        onCheckpointError: () =>
+          unsaved(
+            'Couldn’t save this task’s progress, so it can’t be resumed if the panel closes.',
+          ),
       },
     });
   };
@@ -474,6 +572,8 @@ async function startRun({
     return agent();
   };
 
+  /** Set when the task stopped short: its checkpoint is kept, to retry or continue. */
+  let ended: CheckpointEnd | null = null;
   try {
     const outcome = workflow
       ? await runWorkflow({ workflow, host, control: run, onStep, runModel: agent, values })
@@ -483,9 +583,18 @@ async function startRun({
     live.text = outcome.text;
     if (outcome.table) live.table = outcome.table;
     live.status = 'done';
-    if (outcome.status === 'step-limit' || outcome.status === 'stuck')
+    if (
+      outcome.status === 'step-limit' ||
+      outcome.status === 'stuck' ||
+      outcome.status === 'empty'
+    ) {
       live.outcome = outcome.status;
-    else if (outcome.success === false) live.outcome = 'failed';
+      ended = outcome.status;
+    } else if (outcome.success === false) live.outcome = 'failed';
+    // Data in the reply keeps where it came from, for later tasks in this chat.
+    const said = [live.text, ...(live.table?.rows.flat() ?? [])].join('\n');
+    const sources = provenance.sourcesOf(said);
+    if (Object.keys(sources).length) live.sources = sources;
     if (recorder && !live.outcome && live.plan?.state !== 'cancelled') {
       const answered = outcome.status === 'answered' || Boolean(outcome.table);
       const draft = recorder.draft(task, startUrl, answered);
@@ -497,6 +606,8 @@ async function startRun({
     } else {
       live.status = 'error';
       live.error = describeError(error, provider);
+      // Retrying can't help when every tab the task used is gone.
+      if (!(error as { endsRun?: boolean } | null)?.endsRun) ended = 'error';
     }
   } finally {
     stopWatching();
@@ -507,6 +618,8 @@ async function startRun({
     if (live.plan?.state === 'review') live.plan.state = 'cancelled';
     runStatus = '';
     runUsage = '';
+    // Steps cut short by a stop or an error never finished.
+    for (const item of live.activity ?? []) if (item.status === 'running') item.status = 'stopped';
     announcement = replyAnnouncement(live);
     // The answer, a result table and "Save as workflow" arrive last: show them.
     void scrollToEnd();
@@ -514,10 +627,17 @@ async function startRun({
     void tick().then(() => {
       if (!document.activeElement || document.activeElement === document.body) composer?.focus();
     });
-    await clearCheckpoint();
+    if (windowId !== null) {
+      if (ended) {
+        await markCheckpoint(windowId, ended);
+        interrupted = await loadCheckpoint(windowId);
+      } else {
+        await clearCheckpoint(windowId);
+      }
+    }
     await host.end();
     for (const tab of host.tabs.tabs) await trustedInput?.release(tab.id);
-    void saveChat($state.snapshot(messages));
+    persistChat();
   }
 }
 
@@ -537,23 +657,64 @@ async function send() {
     question.resolve(text);
     return;
   }
-  if (!resolved.ok || busy) return;
+  if (!resolved.ok || busy || starting) return;
 
-  input = '';
-  const tab = await currentTab();
-  const history = [
-    ...messages,
-    { id: crypto.randomUUID(), role: 'user', text, status: 'done' } satisfies ChatMessage,
-  ];
-  messages = history;
-  await startRun({ history, task: text, tabId: tab?.id ?? -1, startUrl: tab?.url ?? '' });
+  starting = true;
+  try {
+    await loaded;
+    input = '';
+    const tab = await currentTab();
+    const history = [
+      ...messages,
+      { id: crypto.randomUUID(), role: 'user', text, status: 'done' } satisfies ChatMessage,
+    ];
+    messages = history;
+    if (tab?.id === undefined) {
+      messages = [...messages, cannotStart(NO_TAB)];
+      persistChat();
+      return;
+    }
+    // A task that stopped short, in this tab: the message continues it, with what it knew.
+    const stopped = interrupted;
+    if (stopped && tabsOf(stopped).includes(tab.id)) {
+      await startRun({
+        history,
+        task: stopped.task,
+        tabId: stopped.tabId,
+        resume: { ...resumeState(stopped), next: { user: text } },
+      });
+      return;
+    }
+    await startRun({ history, task: text, tabId: tab.id, startUrl: tab.url ?? '' });
+  } finally {
+    starting = false;
+  }
+}
+
+const NO_TAB = 'There’s no web page in this tab for Tabnaut to work on. Open one, then try again.';
+
+/** The browser tabs a saved task uses. */
+function tabsOf(checkpoint: AgentCheckpoint): number[] {
+  return checkpoint.tabs?.tabs.map((tab) => tab.id) ?? [checkpoint.tabId];
+}
+
+/** What a run needs from a checkpoint to pick the task up again. */
+function resumeState(checkpoint: AgentCheckpoint) {
+  return {
+    messages: checkpoint.messages,
+    steps: checkpoint.steps,
+    ...(checkpoint.tabs ? { tabs: checkpoint.tabs } : {}),
+    ...(checkpoint.plan ? { plan: checkpoint.plan, planProgress: checkpoint.planProgress } : {}),
+    ...(checkpoint.provenance ? { provenance: checkpoint.provenance } : {}),
+  };
 }
 
 /** Runs a saved workflow in the current tab, as a new request in the chat. */
 async function runSaved(saved: Workflow, values: FillInValues) {
-  if (!resolved.ok || busy) return;
+  if (!resolved.ok || busy || starting) return;
   showWorkflows = false;
   const workflow = withValues(saved, values);
+  await loaded;
   const tab = await currentTab();
   const history = [
     ...messages,
@@ -566,7 +727,12 @@ async function runSaved(saved: Workflow, values: FillInValues) {
     } satisfies ChatMessage,
   ];
   messages = history;
-  await startRun({ history, task: workflow.prompt, tabId: tab?.id ?? -1, workflow, values });
+  if (tab?.id === undefined) {
+    messages = [...messages, cannotStart(NO_TAB)];
+    persistChat();
+    return;
+  }
+  await startRun({ history, task: workflow.prompt, tabId: tab.id, workflow, values });
 }
 
 async function saveDraft(message: ChatMessage, name: string, asks: Record<number, string>) {
@@ -582,7 +748,7 @@ async function saveDraft(message: ChatMessage, name: string, asks: Record<number
   message.savedAs = name;
   saving = null;
   announcement = `Saved the workflow ${name}.`;
-  void saveChat($state.snapshot(messages));
+  persistChat();
 }
 
 function toggleWorkflows() {
@@ -590,25 +756,50 @@ function toggleWorkflows() {
   if (showWorkflows) inspecting = false;
 }
 
+/** Picks a saved task up again: after the panel closed, an error, the step limit... */
 function resumeInterrupted() {
   const checkpoint = interrupted;
   if (!checkpoint) return;
+  const note =
+    checkpoint.ended === 'error' || checkpoint.ended === 'empty'
+      ? RETRY_NOTE
+      : checkpoint.ended
+        ? CONTINUE_NOTE
+        : RESUME_NOTE;
   void startRun({
     history: messages,
     task: checkpoint.task,
     tabId: checkpoint.tabId,
-    resume: {
-      messages: checkpoint.messages,
-      steps: checkpoint.steps,
-      ...(checkpoint.tabs ? { tabs: checkpoint.tabs } : {}),
-      ...(checkpoint.plan ? { plan: checkpoint.plan, planProgress: checkpoint.planProgress } : {}),
-    },
+    resume: { ...resumeState(checkpoint), next: { note } },
   });
 }
 
 function discardInterrupted() {
   interrupted = null;
-  void clearCheckpoint();
+  if (windowId !== null) void clearCheckpoint(windowId);
+}
+
+/** What the card for a saved task says, and its button. */
+function interruptedCard(checkpoint: AgentCheckpoint): { text: string; action: string } {
+  const steps = `${checkpoint.steps} step${checkpoint.steps === 1 ? '' : 's'}`;
+  switch (checkpoint.ended) {
+    case 'error':
+      return {
+        text: `The task stopped with an error after ${steps}:`,
+        action: `Retry from step ${checkpoint.steps + 1}`,
+      };
+    case 'empty':
+      return {
+        text: `The model gave no answer after ${steps}:`,
+        action: `Retry from step ${checkpoint.steps + 1}`,
+      };
+    case 'step-limit':
+      return { text: `The task reached the step limit (${steps} so far):`, action: 'Continue' };
+    case 'stuck':
+      return { text: `The task was going in circles after ${steps}:`, action: 'Continue' };
+    default:
+      return { text: `A task was interrupted after ${steps}:`, action: 'Resume' };
+  }
 }
 
 function allowForTask() {
@@ -699,6 +890,7 @@ function onKeydown(event: KeyboardEvent) {
 function activityWord(item: ChatActivity): string {
   if (item.kind === 'question') return 'Question';
   if (item.kind === 'finding') return 'Note';
+  if (item.status === 'stopped') return 'Didn’t finish';
   return item.status === 'error' ? 'Failed' : item.status === 'done' ? 'Done' : 'In progress';
 }
 
@@ -706,6 +898,7 @@ const OUTCOME_TAGS = {
   failed: 'Not completed',
   'step-limit': `Stopped at ${MAX_STEPS} steps`,
   stuck: 'Stopped: going in circles',
+  empty: 'No answer',
 } as const;
 </script>
 
@@ -752,7 +945,14 @@ const OUTCOME_TAGS = {
     >
       <Icon name="workflow" />
     </button>
-    <button class="icon" type="button" aria-label="New chat" title="New chat" onclick={newChat}>
+    <button
+      class="icon"
+      type="button"
+      aria-label="New chat"
+      title={busy ? 'Stop the task first to start a new chat' : 'New chat'}
+      disabled={busy}
+      onclick={newChat}
+    >
       <Icon name="new-chat" />
     </button>
     <button
@@ -850,7 +1050,9 @@ const OUTCOME_TAGS = {
                             ? 'cross'
                             : item.status === 'done'
                               ? 'check'
-                              : 'click'}
+                              : item.status === 'stopped'
+                                ? 'stop'
+                                : 'click'}
                       size={13}
                     />
                     <span class="label">
@@ -928,14 +1130,15 @@ const OUTCOME_TAGS = {
         onconfirm={answerConfirm}
       />
     {:else if interrupted}
-      <div class="interrupted" data-testid="interrupted">
+      {@const card = interruptedCard(interrupted)}
+      <div class="interrupted" data-testid="interrupted" data-ended={interrupted.ended ?? 'closed'}>
         <p>
-          A task was interrupted after {interrupted.steps} step{interrupted.steps === 1 ? '' : 's'}:
+          {card.text}
           <em>{interrupted.task}</em>
         </p>
         <div class="actions">
           <button type="button" class="primary" onclick={resumeInterrupted} disabled={!resolved.ok}>
-            Resume
+            {card.action}
           </button>
           <button type="button" onclick={discardInterrupted}>Discard</button>
         </div>

@@ -11,17 +11,30 @@ export interface ElementRef {
   localId: number;
 }
 
+/**
+ * The next free ID. One counter is shared by every tab's map, so an ID from
+ * one tab is never also an element in another: a model that clicks an ID it
+ * remembers from another tab gets an error, not a click on something else.
+ */
+export class IdCounter {
+  next = 1;
+}
+
 /** Hands out page-wide IDs. Keep one per tab so IDs stay stable between snapshots. */
 export class IdMap {
   #byKey = new Map<string, number>();
   #refs = new Map<number, ElementRef>();
-  #next = 1;
+  readonly #counter: IdCounter;
+
+  constructor(counter: IdCounter = new IdCounter()) {
+    this.#counter = counter;
+  }
 
   idFor(ref: ElementRef): number {
     const key = `${ref.frameId}:${ref.documentKey}:${ref.localId}`;
     let id = this.#byKey.get(key);
     if (id === undefined) {
-      id = this.#next++;
+      id = this.#counter.next++;
       this.#byKey.set(key, id);
       this.#refs.set(id, ref);
     }

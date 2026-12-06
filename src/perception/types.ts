@@ -132,6 +132,11 @@ export interface ActionResult {
   message: string;
   /** Whether anything observable changed on the page. */
   changed: boolean;
+  /**
+   * What the agent saw before is gone (another address, a dialog opened or
+   * closed, content removed), so IDs it chose earlier may point elsewhere.
+   */
+  moved?: boolean;
 }
 
 /** Where to click an element, in the coordinates of the frame that owns the registry. */

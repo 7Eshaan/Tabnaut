@@ -347,8 +347,10 @@ async function sendTask(driver: WebDriver, text: string) {
 }
 
 async function lastReplyStatus(driver: WebDriver): Promise<string | null> {
-  const replies = await driver.findElements(By.css('[data-testid="message"]'));
-  return (await replies.at(-1)?.getAttribute('data-status')) ?? null;
+  const last = (await driver.findElements(By.css('[data-testid="message"]'))).at(-1);
+  // The reply comes a moment after the user's message, which reads "done" too.
+  if (!last || !(await last.getAttribute('class'))?.includes('assistant')) return 'sending';
+  return await last.getAttribute('data-status');
 }
 
 /** Waits for the reply to finish, answering questions, access and confirmation prompts on the way. */

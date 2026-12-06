@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Inbox · Lakeside Mail</title>
+    <style>
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgb(0 0 0 / 40%);
+      display: grid;
+      place-items: center;
+    }
+    .panel {
+      background: white;
+      padding: 24px;
+    }
+    </style>
+  </head>
+  <body>
+    <!--
+      For the stale-call test: a model sends two clicks in one reply, chosen
+      against this view. The first opens a modal dialog, so the second (made
+      for the inbox behind it) must be skipped, not clicked.
+    -->
+    <main>
+      <h1>Inbox</h1>
+      <ul>
+        <li>
+          Ada Lovelace: Notes on the engine <button type="button" id="details">Show details</button>
+        </li>
+      </ul>
+      <button type="button" id="archive">Archive all</button>
+    </main>
+    <script>
+    function report(text) {
+      const status = document.createElement('p');
+      status.setAttribute('role', 'status');
+      status.textContent = text;
+      document.querySelector('main').append(status);
+    }
+    document.getElementById('archive').addEventListener('click', () => {
+      report('Archived everything');
+    });
+    document.getElementById('details').addEventListener('click', () => {
+      const backdrop = document.createElement('div');
+      backdrop.className = 'backdrop';
+      const panel = document.createElement('div');
+      panel.className = 'panel';
+      panel.setAttribute('role', 'dialog');
+      panel.setAttribute('aria-modal', 'true');
+      panel.setAttribute('aria-labelledby', 'details-title');
+      const title = document.createElement('h2');
+      title.id = 'details-title';
+      title.textContent = 'Notes on the engine';
+      const from = document.createElement('p');
+      from.textContent = 'From: Ada Lovelace, sent Monday.';
+      const close = document.createElement('button');
+      close.textContent = 'Close';
+      close.addEventListener('click', () => backdrop.remove());
+      panel.append(title, from, close);
+      backdrop.append(panel);
+      document.body.append(backdrop);
+    });
+    </script>
+  </body>
+</html>

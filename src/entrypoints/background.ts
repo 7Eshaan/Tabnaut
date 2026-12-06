@@ -1,4 +1,6 @@
+import { checkpointKey } from '@/agent/checkpoint';
 import { createMessageHandler } from '@/background/message-handler';
+import { chatKey } from '@/chat/chat-store';
 import { type PanelApis, registerPanelOpener, type TargetBrowser } from '@/platform/panel';
 
 const target: TargetBrowser = import.meta.env.FIREFOX ? 'firefox' : 'chrome';
@@ -16,4 +18,9 @@ export default defineBackground(() => {
       version: browser.runtime.getManifest().version,
     }),
   );
+
+  // Each window's panel keeps its chat and task; forget them with the window.
+  browser.windows.onRemoved.addListener((windowId) => {
+    void browser.storage.session.remove([chatKey(windowId), checkpointKey(windowId)]);
+  });
 });

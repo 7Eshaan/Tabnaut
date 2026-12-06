@@ -18,7 +18,7 @@ export interface ChatMessage {
   /** Tool use during an assistant turn: the step log. */
   activity?: ChatActivity[];
   /** How an agent task ended, when it didn't simply succeed. */
-  outcome?: 'failed' | 'step-limit' | 'stuck';
+  outcome?: 'failed' | 'step-limit' | 'stuck' | 'empty';
   /** Structured results from a task. */
   table?: ResultTable;
   /** Tokens (and cost) the turn used; `local` when the model ran on the user's machine. */
@@ -31,6 +31,11 @@ export interface ChatMessage {
   workflow?: string;
   /** A plan written before the task acted: under review, then followed. */
   plan?: ChatPlan;
+  /**
+   * Pieces of the reply that sites showed the task (emails, numbers, phrases),
+   * by origin. Later tasks in the chat still know where that data came from.
+   */
+  sources?: Record<string, string[]>;
 }
 
 export interface ChatPlan {
@@ -48,6 +53,9 @@ export interface ChatActivity {
   kind?: 'step' | 'note' | 'question' | 'finding';
   /** Short description, e.g. "Read example.com". */
   label: string;
-  status: 'running' | 'done' | 'error';
+  /** 'stopped': the task ended (stopped, or failed) before this finished. */
+  status: 'running' | 'done' | 'error' | 'stopped';
   detail?: string;
+  /** A saved finding's full text (the label is cut short). */
+  note?: string;
 }

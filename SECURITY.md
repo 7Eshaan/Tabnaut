@@ -148,6 +148,10 @@ site can't be typed into another site, or put in an address, without your OK. Bo
 and what the field holds afterwards are checked, so typing a code in two halves doesn't get past
 it. Anything you wrote yourself may go anywhere.
 
+This record goes with the task when it's resumed or retried, and with its answers: a code that one
+task reported from a site still counts as that site's in the next task in the same chat, so a page
+that asks for "the number from before" gets the same question to you.
+
 Saved workflows don't skip any of this. A replayed step goes through the same tools and checks as
 the model's: site access, the policy above, data tracking and confirmations. Saying no stops the
 workflow. Elements are found again by role and name in a fresh read of the page, never by a stored
@@ -167,7 +171,10 @@ details you want used belong in your request.
 
 - Site access is checked again before every step, including for the frame an element is in.
 - Element IDs are tied to the document they came from; after a reload or navigation they're
-  refused instead of hitting the wrong element.
+  refused instead of hitting the wrong element. They're also unique across a task's tabs, so an ID
+  from another tab is refused rather than matching something here.
+- When the model sends several actions at once and one of them opens a dialog, goes to another
+  page or removes what was shown, the rest are skipped: they were chosen for a view that's gone.
 - Only `http` and `https` pages can be opened.
 
 ### 6. You stay in control

@@ -173,8 +173,11 @@ step by step:
 - Lists and comparisons come back as a table under the answer. **Copy** puts it on the clipboard
   ready to paste into a spreadsheet, and **CSV** or **Markdown** save it as a file. Cells that a
   spreadsheet would run as a formula are neutralised first.
-- If you close the panel mid-task, it offers to resume from the last finished step the next time
-  you open it.
+- A task that stops short keeps its steps. If you close the panel mid-task, it offers to resume
+  from the last finished step the next time you open it. After an error (a rate limit, a dropped
+  connection, a provider that stops answering) it offers **Retry from step N**, and at the step
+  limit **Continue**. Typing a message carries the task on too.
+- Each browser window has its own chat, and runs one task at a time.
 
 ### Plan first
 
@@ -318,7 +321,7 @@ The e2e tests need no API keys and cost nothing:
 
 ### Agent fixture tasks
 
-The e2e suite runs 20 scripted tasks through the whole extension: the panel, the agent loop, the
+The e2e suite runs 22 scripted tasks through the whole extension: the panel, the agent loop, the
 tools, and the page. The model is the mock server playing a fixed script, which fills in element
 IDs from the page content it's sent, so these tests measure the browser side (reading, acting,
 checking, controls), not a model's judgment. Each run writes
@@ -326,21 +329,27 @@ checking, controls), not a model's judgment. Each run writes
 
 | Browser | Tasks passed |
 |---|---|
-| Chromium | 19/19 (100%) |
-| Firefox | 19/19 (100%) |
+| Chromium | 21/21 (100%) |
+| Firefox | 21/21 (100%) |
 
 The tasks cover React and Vue forms, a custom combobox, a closed shadow root, a cross-origin
 iframe, refusing a card-number field, search with Enter then a page load, going back, finding an
 item far down a long page, waiting for late content, keyboard input and a rich-text editor, a
 button covered by a cookie banner, a modal dialog, asking the user, asking for access to a new
 site, three uses of a page's WebMCP site tools (a read-only search, a booking that asks first,
-and a form declared as a tool), and comparing a product on three stores (three origins) in three tabs. In that one, every
+and a form declared as a tool), an element ID remembered from another tab (refused, with where it
+is), two clicks sent in one reply where the first opens a dialog (the second is skipped), and
+comparing a product on three stores (three origins) in three tabs. In that one, every
 value in the notes is read from the page in its tab and every cell of the final table from the
 notes, so a misread shows up as a wrong cell; the test also checks the CSV file, the cost meter and
 the tab group. Two are browser-specific: trusted input runs only in Chrome, and accepting a new site's
 permission prompt can only be automated in Firefox. Separate tests cover stop, take over, and
 resuming after the panel closes, and saving a task as a workflow and replaying it (with no model
-calls, and with the model taking over when the page has changed).
+calls, and with the model taking over when the page has changed). In Chromium, reliability tests
+cover a rate limit (429) that outlasts the SDK's retries, then **Retry from step 3**; a provider
+that starts a reply and goes quiet (it fails in seconds, then **Retry**); two windows, each with
+its own chat and one task at a time; and a code from an earlier answer that still asks before it's
+typed on another site.
 
 ### Prompt-injection attacks
 
@@ -547,7 +556,8 @@ Each choice below comes with its main trade-off.
 - **The agent loop runs in the panel page.** Chrome's service worker and Firefox's event page can
   both be shut down when idle. The panel page stays alive while it's open, and the agent should
   only run while you can see it anyway. A checkpoint is saved to `storage.session` after every
-  step, so a task can resume. *Trade-off:* closing the panel interrupts the task.
+  step (one per window, holding what the model sees), so a task can resume, or be retried after an
+  error. *Trade-off:* closing the panel interrupts the task.
 - **Tabnaut's own loop, one model call per step.** Rather than letting the SDK run tool calls in a
   loop, Tabnaut makes one call per step and runs one tool at a time. That gives it a place between
   steps to pause, hand over, save a checkpoint, check for loops, and drop old page snapshots from
@@ -567,7 +577,13 @@ Each choice below comes with its main trade-off.
   page that needs it would be the wrong trade. Firefox has no equivalent for extensions.
 - **A loop guard and a step limit.** The same action on the same page three times gets a warning to
   the model, and five stops the task; so do eight actions in a row that change nothing. A task
-  stops after 30 steps and says how far it got.
+  stops after 30 steps and says how far it got; **Continue** carries on from there.
+- **Timeouts on the network, not on steps.** A provider that sends nothing for 90 seconds in the
+  middle of a reply (or 300 before it starts) is given up on, and the task can be retried. Steps
+  themselves have no time limit, since they include the time you take to answer a confirmation.
+- **Several actions in one reply, checked against the view they were chosen for.** Models may send
+  a few actions at once. If one opens a dialog, goes to another page or removes what was shown,
+  the rest are skipped and the model looks again.
 - **Chrome 148+ and Firefox 140+.** From Chrome 148, Chrome supports the promise-based `browser.*`
   namespace that Firefox uses, so no polyfill is needed. *Trade-off:* users on older browsers are
   left out.

@@ -26,6 +26,14 @@ export const TAKEOVER_NOTE =
 export const RESUME_NOTE =
   '[The task was interrupted (the panel was closed) and is now resuming. The page may have changed: read it again before acting.]';
 
+/** Added when the user retries a task that stopped with an error. */
+export const RETRY_NOTE =
+  '[The last request to the model failed, and the user asked to retry from here. The page may have changed: read it again before acting.]';
+
+/** Added when the user continues a task that reached its step limit or went in circles. */
+export const CONTINUE_NOTE =
+  '[The task stopped (step limit, or no progress) and the user asked to continue. Pick up where you left off, trying a different approach if the last one wasn’t working. Read the page again before acting.]';
+
 /** Introduces the list of the task's tabs added after the user's message. */
 export const TABS_NOTE =
   '(Added by Tabnaut, not written by the user: the tab this request was sent from. Titles come from the pages.)';

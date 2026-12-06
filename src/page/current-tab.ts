@@ -20,6 +20,20 @@ export async function currentTab(): Promise<Tab | undefined> {
   return tab;
 }
 
+/**
+ * The window the panel belongs to. A panel pinned to a tab (in tests) belongs
+ * to that tab's window, as a side panel there would.
+ */
+export async function panelWindowId(): Promise<number> {
+  const pinned = pinnedTabId();
+  if (pinned !== null) {
+    const tab = await browser.tabs.get(pinned).catch(() => undefined);
+    if (tab?.windowId !== undefined) return tab.windowId;
+  }
+  const win = await browser.windows.getCurrent();
+  return win.id ?? browser.windows.WINDOW_ID_NONE;
+}
+
 /** Calls `onChange` when the current tab switches, navigates or finishes loading. */
 export function watchCurrentTab(onChange: () => void): () => void {
   let windowId: number | undefined;

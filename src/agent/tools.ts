@@ -17,6 +17,12 @@ export interface HostResult {
   ok?: boolean;
   /** Whether the page visibly changed (actions only). */
   changed?: boolean;
+  /**
+   * The view the agent decided on is gone: another page or tab, a dialog
+   * opened or closed, or content removed. Later calls in the same reply were
+   * chosen against the old view, so they're skipped.
+   */
+  moved?: boolean;
   /** The page's address after the step, for loop detection. */
   url?: string;
 }
@@ -64,6 +70,11 @@ export function normaliseTable(table: ResultTable): ResultTable | undefined {
 export interface ToolHooks {
   /** Waits while the task is paused; throws when it's stopped. */
   beforeStep(): Promise<void>;
+  /**
+   * Why this call mustn't run, if it mustn't: the task is already done, or an
+   * earlier call in the same reply changed the page it was chosen for.
+   */
+  skip?(tool: string, callId: string): string | null;
   /** Adds a warning to the result, or stops the task, if the agent is going in circles. */
   afterStep(tool: string, input: unknown, result: HostResult, callId: string): string;
   finish(summary: string, success: boolean, table?: ResultTable): void;
@@ -83,6 +94,8 @@ export function agentTools(host: AgentHost, hooks: ToolHooks) {
     step: () => Promise<HostResult>,
   ) => {
     await hooks.beforeStep();
+    const skipped = hooks.skip?.(name, callId);
+    if (skipped) return skipped;
     let result: HostResult;
     try {
       result = await step();
@@ -216,6 +229,8 @@ export function agentTools(host: AgentHost, hooks: ToolHooks) {
       }),
       execute: async (input, { toolCallId }) => {
         await hooks.beforeStep();
+        const skipped = hooks.skip?.('note', toolCallId);
+        if (skipped) return skipped;
         notes++;
         return hooks.afterStep(
           'note',
@@ -276,6 +291,8 @@ export function agentTools(host: AgentHost, hooks: ToolHooks) {
       inputSchema: z.object({ question: z.string().min(1) }),
       execute: async (input, { toolCallId }) => {
         await hooks.beforeStep();
+        const skipped = hooks.skip?.('ask_user', toolCallId);
+        if (skipped) return skipped;
         try {
           const answer = await host.askUser(input.question);
           return `The user answered: ${JSON.stringify(answer)}`;

@@ -76,6 +76,15 @@ export class HostError extends Error {
   override name = 'HostError';
 }
 
+/** Every tab the task used is closed: there's nowhere left to work, so the task ends. */
+export class NoTabsError extends HostError {
+  override name = 'NoTabsError';
+  readonly endsRun = true;
+  constructor() {
+    super('All of the task’s tabs were closed, so it can’t go on.');
+  }
+}
+
 function hostOf(url: string): string {
   try {
     return new URL(url).host || url;
@@ -193,6 +202,8 @@ export class BrowserHost implements AgentHost {
   /** Sites the user wouldn't let Tabnaut use in this task (see siteKey). */
   readonly #refused = new Set<string>();
   #group: number | null = null;
+  /** Said once, in the next tab tool's result: the current tab was closed and the task moved. */
+  #notice = '';
 
   constructor(options: BrowserHostOptions) {
     this.#o = options;
@@ -201,7 +212,9 @@ export class BrowserHost implements AgentHost {
 
   /** The browser ID of the tab the agent is working in now. */
   get tabId(): number {
-    return this.#tabs.current.id;
+    const current = this.#tabs.current;
+    if (!current) throw new NoTabsError();
+    return current.id;
   }
 
   /** Every tab this task uses (for the checkpoint). */
@@ -216,7 +229,8 @@ export class BrowserHost implements AgentHost {
 
   /** The snapshot line for an element ID in the current tab, for step labels. */
   lineFor(id: number): string | undefined {
-    return this.#lines.get(this.tabId)?.get(id);
+    const tab = this.#tabs.current;
+    return tab ? this.#lines.get(tab.id)?.get(id) : undefined;
   }
 
   /**
@@ -224,7 +238,7 @@ export class BrowserHost implements AgentHost {
    * elements with that role and name it is (0 for the first).
    */
   targetOf(id: number): { name: string; nth: number } | undefined {
-    const lines = this.#latest.get(this.tabId) ?? [];
+    const lines = this.#latest.get(this.#tabs.current?.id ?? -1) ?? [];
     const index = lines.findIndex((line) => LINE.exec(line)?.[1] === String(id));
     const name = fullTarget(index >= 0 ? lines[index] : this.lineFor(id));
     if (!name) return undefined;
@@ -235,7 +249,7 @@ export class BrowserHost implements AgentHost {
 
   /** The ID of a saved element in the current tab's latest snapshot, if it's there. */
   findTarget(target: { name: string; nth: number }): number | undefined {
-    const matches = (this.#latest.get(this.tabId) ?? []).filter(
+    const matches = (this.#latest.get(this.#tabs.current?.id ?? -1) ?? []).filter(
       (line) => fullTarget(line) === target.name,
     );
     const line = matches[target.nth] ?? (matches.length === 1 ? matches[0] : undefined);
@@ -265,7 +279,7 @@ export class BrowserHost implements AgentHost {
     const tabId = this.tabId;
     const tab = await browser.tabs.get(tabId).catch(() => undefined);
     if (!tab) {
-      const label = this.#tabs.current.label;
+      const label = this.#tabs.current?.label;
       const others = this.#tabs.all.length > 1 ? ' Use list_tabs and switch_tab to continue.' : '';
       throw new HostError(`Tab ${label}, which Tabnaut was working in, has been closed.${others}`);
     }
@@ -426,7 +440,9 @@ export class BrowserHost implements AgentHost {
         refused: {
           ok: false,
           changed: false,
-          text: 'The page changed since it was read, or that element is gone. Read the page again.',
+          text:
+            this.#elsewhere(action) ??
+            'The page changed since it was read, or that element is gone. Read the page again.',
         },
       };
     }
@@ -459,6 +475,16 @@ export class BrowserHost implements AgentHost {
       };
     }
     return { expect: factsDigest(facts) };
+  }
+
+  /** Why an element ID doesn't work here, when it belongs to another of the task's tabs. */
+  #elsewhere(action: AgentAction): string | null {
+    if (action.id === undefined || this.#o.reader.resolve(this.tabId, action.id)) return null;
+    const owner = this.#o.reader.ownerOf(action.id);
+    const tab = owner === undefined ? undefined : this.#tabs.byId(owner);
+    if (!tab) return null;
+    const here = this.#tabs.current?.label;
+    return `Element [${action.id}] is in tab ${tab.label}, not in this tab (tab ${here}). Use an ID from this tab's latest page content, or switch_tab to tab ${tab.label} first.`;
   }
 
   /**
@@ -496,6 +522,7 @@ export class BrowserHost implements AgentHost {
     return {
       ok: outcome.ok,
       changed: outcome.changed,
+      ...(outcome.navigated || outcome.moved ? { moved: true } : {}),
       url: page.url,
       text: `${outcome.message}\n\n${page.text}`,
     };
@@ -599,6 +626,8 @@ export class BrowserHost implements AgentHost {
     const moved = outcome.navigated ? ' The tab loaded a new page.' : '';
     return {
       changed: true,
+      // A site's script may have changed anything on the page.
+      moved: true,
       url: page.url,
       text: `Used the site tool "${tool.name}".${moved}\n\n${page.text}`,
     };
@@ -667,7 +696,7 @@ export class BrowserHost implements AgentHost {
     const what = form.tool.autoSubmit
       ? `Filled in and submitted the form for "${name}".${navigated ? ' The tab loaded a new page.' : ''}`
       : `Filled in the form for "${name}". The site wants the user to submit it themselves: tell them it's ready.`;
-    return { changed: true, url: page.url, text: `${what}\n\n${page.text}` };
+    return { changed: true, moved: true, url: page.url, text: `${what}\n\n${page.text}` };
   }
 
   /**
@@ -693,7 +722,12 @@ export class BrowserHost implements AgentHost {
     await this.#o.control.race(this.#o.actor.navigate(this.tabId, parsed.href));
     await this.#ensureAccess();
     const page = await this.#page();
-    return { changed: true, url: page.url, text: `Opened ${parsed.href}\n\n${page.text}` };
+    return {
+      changed: true,
+      moved: true,
+      url: page.url,
+      text: `Opened ${parsed.href}\n\n${page.text}`,
+    };
   }
 
   async back(): Promise<HostResult> {
@@ -715,33 +749,63 @@ export class BrowserHost implements AgentHost {
     await this.#ensureAccess();
     const page = await this.#page();
     const message = moved ? 'Went back.' : 'There is no earlier page in this tab.';
-    return { ok: moved, changed: moved, url: page.url, text: `${message}\n\n${page.text}` };
+    return {
+      ok: moved,
+      changed: moved,
+      moved,
+      url: page.url,
+      text: `${message}\n\n${page.text}`,
+    };
   }
 
   /** Moves the agent to another task tab: the working frame follows, and the tab comes to the front. */
   async #moveTo(label: number): Promise<void> {
     const from = this.#tabs.current;
-    if (from.label === label) return;
-    await this.#o.actor.working(from.id, 'off');
+    if (from?.label === label) return;
+    if (from) await this.#o.actor.working(from.id, 'off');
     this.#tabs.select(label);
     await browser.tabs.update(this.tabId, { active: true }).catch(() => undefined);
   }
 
-  /** Drops task tabs the user has closed. */
+  /**
+   * Drops task tabs the user has closed. If the current one went, the task
+   * moves to another tab, and the next tab tool's result says so.
+   */
   async #prune(): Promise<void> {
+    const before = this.#tabs.current?.label;
     for (const tab of [...this.#tabs.all]) {
       const open = await browser.tabs.get(tab.id).catch(() => undefined);
-      if (!open) this.#tabs.remove(tab.label);
+      if (!open) {
+        this.#tabs.remove(tab.label);
+        this.#lines.delete(tab.id);
+        this.#latest.delete(tab.id);
+      }
+    }
+    const after = this.#tabs.current?.label;
+    if (before !== undefined && after !== undefined && after !== before) {
+      this.#notice = `Tab ${before}, which Tabnaut was working in, was closed. The task is now in tab ${after}.`;
     }
   }
 
+  /** Adds the notice about a closed tab, once. */
+  #withNotice(result: HostResult): HostResult {
+    const notice = this.#notice;
+    if (!notice) return result;
+    this.#notice = '';
+    return { ...result, moved: true, text: `${notice}\n${result.text}` };
+  }
+
   async listTabs(): Promise<HostResult> {
+    return this.#withNotice(await this.#listTabs());
+  }
+
+  async #listTabs(): Promise<HostResult> {
     await this.#prune();
     const lines: string[] = [];
     for (const tab of this.#tabs.all) {
       const info = await browser.tabs.get(tab.id).catch(() => undefined);
       if (!info) continue;
-      const current = tab.label === this.#tabs.current.label ? ' (current)' : '';
+      const current = tab.label === this.#tabs.current?.label ? ' (current)' : '';
       const started = tab.opened ? '' : ', where the task started';
       lines.push(
         `- Tab ${tab.label}${current}${started}: ${titleOf(info.title)} ${info.url ?? ''}`,
@@ -755,6 +819,10 @@ export class BrowserHost implements AgentHost {
   }
 
   async openTab(url: string): Promise<HostResult> {
+    return this.#withNotice(await this.#openTab(url));
+  }
+
+  async #openTab(url: string): Promise<HostResult> {
     await this.#prune();
     if (this.#tabs.opened >= TAB_LIMIT) {
       return {
@@ -781,7 +849,8 @@ export class BrowserHost implements AgentHost {
     );
     if (created.id === undefined) throw new HostError('The browser didn’t open the tab.');
     const tab = this.#tabs.add(created.id);
-    await this.#o.actor.working(this.#tabs.current.id, 'off');
+    const from = this.#tabs.current;
+    if (from) await this.#o.actor.working(from.id, 'off');
     this.#tabs.select(tab.label);
     await control.race(waitForLoad(tab.id));
     const opened = this.#tabs.all.filter((entry) => entry.opened).map((entry) => entry.id);
@@ -790,12 +859,17 @@ export class BrowserHost implements AgentHost {
     const page = await this.#page();
     return {
       changed: true,
+      moved: true,
       url: page.url,
       text: `Opened ${parsed.href} in tab ${tab.label}, which is now the current tab.\n\n${page.text}`,
     };
   }
 
   async switchTab(label: number): Promise<HostResult> {
+    return this.#withNotice(await this.#switchTab(label));
+  }
+
+  async #switchTab(label: number): Promise<HostResult> {
     await this.#prune();
     const tab = this.#tabs.byLabel(label);
     if (!tab) {
@@ -806,18 +880,23 @@ export class BrowserHost implements AgentHost {
         text: `There is no tab ${label} in this task. Its tabs are: ${known || 'none'}.`,
       };
     }
-    const moved = tab.label !== this.#tabs.current.label;
+    const moved = tab.label !== this.#tabs.current?.label;
     await this.#moveTo(label);
     await this.#ensureAccess();
     const page = await this.#page();
     return {
       changed: moved,
+      moved,
       url: page.url,
       text: `${moved ? 'Switched to' : 'Already in'} tab ${label}.\n\n${page.text}`,
     };
   }
 
   async closeTab(label: number): Promise<HostResult> {
+    return this.#withNotice(await this.#closeTab(label));
+  }
+
+  async #closeTab(label: number): Promise<HostResult> {
     await this.#prune();
     const tab = this.#tabs.byLabel(label);
     if (!tab) return { ok: false, changed: false, text: `There is no tab ${label} in this task.` };
@@ -828,18 +907,21 @@ export class BrowserHost implements AgentHost {
         text: `Tab ${label} is the user's own tab, where the task started. Tabnaut only closes tabs it opened.`,
       };
     }
-    const wasCurrent = tab.label === this.#tabs.current.label;
+    const wasCurrent = tab.label === this.#tabs.current?.label;
     await this.#o.actor.working(tab.id, 'off');
     this.#tabs.remove(label);
     await browser.tabs.remove(tab.id).catch(() => undefined);
     this.#lines.delete(tab.id);
+    this.#latest.delete(tab.id);
     if (!wasCurrent) return { changed: false, text: `Closed tab ${label}.` };
     const next = this.#tabs.current;
+    if (!next) throw new NoTabsError();
     await browser.tabs.update(next.id, { active: true }).catch(() => undefined);
     await this.#ensureAccess();
     const page = await this.#page();
     return {
       changed: true,
+      moved: true,
       url: page.url,
       text: `Closed tab ${label}. Now in tab ${next.label}.\n\n${page.text}`,
     };
@@ -903,6 +985,7 @@ export class BrowserHost implements AgentHost {
   }
 
   async setPaused(paused: boolean): Promise<void> {
-    await this.#o.actor.working(this.tabId, paused ? 'paused' : 'working');
+    const tab = this.#tabs.current;
+    if (tab) await this.#o.actor.working(tab.id, paused ? 'paused' : 'working');
   }
 }

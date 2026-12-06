@@ -2,7 +2,7 @@
 
 **Effective:** 5 December 2026. Applies to Tabnaut 0.1.0 and later, in Chrome and Firefox. The
 parts on saved workflows and site tools apply from 0.2.0, the first release that has them, and
-the parts on plans and fill-in values from the first release after 0.3.1.
+the parts on plans and fill-in values from 0.4.0.
 
 Tabnaut is a browser extension that carries out tasks on web pages using an AI model **you**
 choose. It has no server of its own and no accounts. Nobody behind Tabnaut can see what you do with
@@ -50,8 +50,10 @@ redirects. All connections to hosted providers use HTTPS.
   the text a task typed (for example a name or email address), so they'll type it again when run,
   except for steps you marked *Ask each time*: for those, neither the typed text nor the values
   you fill in later are saved. Delete one from the *Saved workflows* list in the panel.
-- **The current conversation and a running task's progress** are kept in session storage
-  (`storage.session`), which lives in memory and is cleared when the browser closes.
+- **The current conversation and a task's progress** are kept in session storage
+  (`storage.session`), one for each browser window. It lives in memory and is cleared when that
+  window or the browser closes. A task that stopped short (with an error, or at the step limit)
+  is kept there until you retry, continue or discard it, or start another.
 - **Site access** is a browser permission you grant one site at a time, including the address of a
   model server on the internet that needs it, or for all sites at once with the switch in
   Settings. You can remove it with that switch or in the browser's extension settings.

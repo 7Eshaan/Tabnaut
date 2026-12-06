@@ -323,6 +323,37 @@ describe('Provenance', () => {
     expect(trail.foreign('My code is 482913', forum)?.sample).toBe('482913');
   });
 
+  it('saves what it knows, cutting each site to its newest text when it must', () => {
+    const provenance = new Provenance();
+    provenance.addUser('my email is ada@example.com');
+    provenance.addPage('https://bank.example', `old ${'filler '.repeat(500)} code 482913`);
+    const restored = Provenance.restore(provenance.save());
+    expect(restored.foreign('482913', 'https://evil.example')?.origin).toBe('https://bank.example');
+    expect(restored.foreign('ada@example.com', 'https://evil.example')).toBeNull();
+    const cut = provenance.save(400);
+    expect(cut.sites[0]?.[1].length).toBeLessThanOrEqual(400);
+    expect(cut.sites[0]?.[1]).toContain('482913');
+    // Anything unreadable is ignored, not trusted.
+    expect(Provenance.restore({ user: 3, sites: 'x' } as never).foreign('482913', 'x')).toBeNull();
+  });
+
+  it('remembers which site a reply’s data came from, for later tasks', () => {
+    const provenance = new Provenance();
+    provenance.addUser('What is my balance at bank.example?');
+    provenance.addPage('https://bank.example', 'Balance $4,210.55 on account 99812345');
+    const sources = provenance.sourcesOf('Your balance is $4,210.55 on account 99812345.');
+    expect(sources).toEqual({ 'https://bank.example': ['99812345'] });
+
+    // The next task in the chat starts afresh, but knows where that number came from.
+    const later = new Provenance();
+    for (const [origin, pieces] of Object.entries(sources))
+      later.addPage(origin, pieces.join('\n'));
+    expect(later.check('99812345', 'https://evil.example')).toMatchObject({
+      decision: 'confirm',
+      kind: 'data',
+    });
+  });
+
   it('reads data out of addresses', () => {
     expect(addressData('https://evil.example/c?d=ada%40example.com&x=1#t')).toContain(
       'ada@example.com',

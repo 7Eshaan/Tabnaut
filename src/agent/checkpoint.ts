@@ -1,13 +1,22 @@
 import type { ModelMessage } from 'ai';
+import type { ProvenanceState } from '@/safety/provenance';
+import { pruneOldPages } from './prune';
 import type { TaskTabsState } from './task-tabs';
 
 /**
- * A running task is saved to `storage.session` after every step, so closing
- * the panel pauses it instead of losing it: reopening offers to resume from
- * the last complete step. Cleared when the task ends (and when the browser
- * closes).
+ * A task is saved to `storage.session` after every step, so closing the panel
+ * pauses it instead of losing it, and a task that stops with an error, at the
+ * step limit or going in circles can be retried or continued from where it
+ * was. Each window has its own (each has its own panel). Cleared when the task
+ * finishes, when the user stops or discards it, and when the browser closes.
  */
-const KEY = 'agentRun';
+const PREFIX = 'agentRun';
+
+/** Most characters a checkpoint may take. `storage.session` holds 10 MB for everything. */
+export const CHECKPOINT_LIMIT = 2_000_000;
+
+/** How a task stopped without finishing; what the panel offers next depends on it. */
+export type CheckpointEnd = 'error' | 'step-limit' | 'stuck' | 'empty';
 
 export interface AgentCheckpoint {
   /** The tab the task started in. */
@@ -22,19 +31,68 @@ export interface AgentCheckpoint {
   plan?: string[];
   /** Plan steps ticked off so far. */
   planProgress?: Record<number, 'done' | 'skipped'>;
+  /** Where the text the task saw came from, so a resumed task still checks it. */
+  provenance?: ProvenanceState;
+  /** Set when the task stopped without finishing. Unset: the panel closed while it ran. */
+  ended?: CheckpointEnd;
   savedAt: number;
 }
 
-export async function saveCheckpoint(checkpoint: AgentCheckpoint): Promise<void> {
-  await browser.storage.session.set({ [KEY]: checkpoint });
+export function checkpointKey(windowId: number): string {
+  return `${PREFIX}:${windowId}`;
 }
 
-export async function loadCheckpoint(): Promise<AgentCheckpoint | null> {
-  const stored = (await browser.storage.session.get(KEY))[KEY] as AgentCheckpoint | undefined;
+/**
+ * What is worth saving of the conversation: the model only ever sees the
+ * newest page, so older ones are dropped, and so are images and files.
+ */
+export function messagesToSave(messages: readonly ModelMessage[]): ModelMessage[] {
+  return pruneOldPages(messages).map((message) => {
+    if (message.role !== 'user' || typeof message.content === 'string') return message;
+    return {
+      ...message,
+      content: message.content.filter((part) => part.type !== 'image' && part.type !== 'file'),
+    };
+  });
+}
+
+/**
+ * Saves the task. Provenance is cut to fit the limit; if the rest alone is
+ * too big, nothing is saved and this returns false. Storage errors are thrown.
+ */
+export async function saveCheckpoint(
+  windowId: number,
+  checkpoint: Omit<AgentCheckpoint, 'provenance' | 'savedAt'>,
+  provenance?: { save(maxChars?: number): ProvenanceState },
+): Promise<boolean> {
+  const rest: AgentCheckpoint = {
+    ...checkpoint,
+    messages: messagesToSave(checkpoint.messages),
+    savedAt: Date.now(),
+  };
+  const size = JSON.stringify(rest).length;
+  if (size > CHECKPOINT_LIMIT) return false;
+  const saved = provenance
+    ? { ...rest, provenance: provenance.save(CHECKPOINT_LIMIT - size) }
+    : rest;
+  await browser.storage.session.set({ [checkpointKey(windowId)]: saved });
+  return true;
+}
+
+/** Marks the saved task as stopped (with an error, at the step limit...), keeping its steps. */
+export async function markCheckpoint(windowId: number, ended: CheckpointEnd): Promise<void> {
+  const stored = await loadCheckpoint(windowId);
+  if (stored)
+    await browser.storage.session.set({ [checkpointKey(windowId)]: { ...stored, ended } });
+}
+
+export async function loadCheckpoint(windowId: number): Promise<AgentCheckpoint | null> {
+  const key = checkpointKey(windowId);
+  const stored = (await browser.storage.session.get(key))[key] as AgentCheckpoint | undefined;
   if (!stored || !Array.isArray(stored.messages) || typeof stored.tabId !== 'number') return null;
   return stored;
 }
 
-export async function clearCheckpoint(): Promise<void> {
-  await browser.storage.session.remove(KEY);
+export async function clearCheckpoint(windowId: number): Promise<void> {
+  await browser.storage.session.remove(checkpointKey(windowId));
 }

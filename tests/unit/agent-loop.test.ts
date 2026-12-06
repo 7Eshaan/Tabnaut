@@ -1,7 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { RunControl } from '@/agent/control';
 import { GUARD_WARNING, REPEAT_STOP } from '@/agent/guard';
-import { runAgent, STUCK_MESSAGE, type StepEvent, stepLimitMessage } from '@/agent/loop';
+import {
+  emptyMessage,
+  NOTES_HEADING,
+  runAgent,
+  STUCK_MESSAGE,
+  type StepEvent,
+  stepLimitMessage,
+  toModelMessages,
+} from '@/agent/loop';
 import { wrapPageContent } from '@/agent/page-content';
 import { RESUME_NOTE, SYSTEM_PROMPT, TABS_NOTE, TAKEOVER_NOTE } from '@/agent/prompt';
 import type { AgentAction, AgentHost, HostResult } from '@/agent/tools';
@@ -106,7 +114,8 @@ describe('runAgent', () => {
     );
     expect(await promise).toEqual({ status: 'done', text: 'Pressed Go.', success: true, steps: 3 });
     expect(actions).toEqual([{ type: 'click', id: 1 }]);
-    expect(checkpoints).toEqual([1, 2, 3]);
+    // Saved before the first step too, so a failure on it can be retried.
+    expect(checkpoints).toEqual([0, 1, 2, 3]);
     expect(narration).toEqual(['Clicking Go.']);
     expect(events.filter((event) => event.type === 'result').map((event) => event.ok)).toEqual([
       true,
@@ -207,10 +216,134 @@ describe('runAgent', () => {
   it('resumes from a checkpoint with a note that the page may have changed', async () => {
     const { host } = fakeHost();
     const { model, promise } = run([{ text: 'Continuing.' }], host, new RunControl(), {
-      resume: { messages: [{ role: 'user', content: 'Press Go' }], steps: 4 },
+      resume: {
+        messages: [{ role: 'user', content: 'Press Go' }],
+        steps: 4,
+        next: { note: RESUME_NOTE },
+      },
     });
     expect((await promise).steps).toBe(5);
     expect(prompts(model)[0]).toContain(RESUME_NOTE.slice(1, 40));
+  });
+
+  it('continues a stopped task with the user’s own message, and a fresh step budget', async () => {
+    const { host } = fakeHost();
+    const read = { calls: [{ name: 'read_page', input: { mode: 'elements' } }] };
+    const { model, promise } = run([read, { text: 'Carrying on.' }], host, new RunControl(), {
+      maxSteps: 2,
+      resume: {
+        messages: [{ role: 'user', content: 'Press Go' }],
+        steps: 30,
+        next: { user: 'continue, but skip the newsletter' },
+      },
+    });
+    expect(await promise).toMatchObject({ status: 'answered', steps: 32 });
+    const first = prompts(model)[0] ?? '';
+    expect(first).toContain('continue, but skip the newsletter');
+    expect(first).toContain(TABS_NOTE.slice(0, 40));
+  });
+
+  it('skips the rest of a reply once a step changes what the model was looking at', async () => {
+    const { host, actions } = fakeHost({
+      act: async (action) => {
+        actions.push(action);
+        return { ok: true, changed: true, moved: true, text: 'A dialog opened.' };
+      },
+    });
+    const { events, promise } = run(
+      [
+        {
+          calls: [
+            { name: 'click', input: { id: 1 } },
+            { name: 'click', input: { id: 2 } },
+            { name: 'read_page', input: { mode: 'elements' } },
+          ],
+        },
+        { text: 'Ok.' },
+      ],
+      host,
+    );
+    await promise;
+    // The second click was chosen for the old view; reading is always fine.
+    expect(actions).toEqual([{ type: 'click', id: 1 }]);
+    const results = events.filter((event) => event.type === 'result');
+    expect(results.map((event) => [event.tool, event.ok])).toEqual([
+      ['click', true],
+      ['click', false],
+      ['read_page', true],
+    ]);
+    expect(results[1]?.type === 'result' && results[1].output).toMatch(/^Skipped: an earlier step/);
+  });
+
+  it('still fills several fields from one reply, since typing leaves the page in place', async () => {
+    const { host, actions } = fakeHost();
+    const { promise } = run(
+      [
+        {
+          calls: [
+            { name: 'type', input: { id: 1, text: 'Ada' } },
+            { name: 'type', input: { id: 2, text: 'ada@example.com' } },
+          ],
+        },
+        { text: 'Filled in.' },
+      ],
+      host,
+    );
+    await promise;
+    expect(actions).toHaveLength(2);
+  });
+
+  it('runs nothing after done', async () => {
+    const { host, actions } = fakeHost();
+    const { promise } = run(
+      [
+        {
+          calls: [
+            { name: 'done', input: { summary: 'Finished.', success: true } },
+            { name: 'click', input: { id: 1 } },
+          ],
+        },
+      ],
+      host,
+    );
+    expect(await promise).toMatchObject({ status: 'done', text: 'Finished.' });
+    expect(actions).toEqual([]);
+  });
+
+  it('carries on when the checkpoint can’t be saved, and says so', async () => {
+    const { host } = fakeHost();
+    const failures: unknown[] = [];
+    const outcome = await runAgent({
+      model: scriptedModel([{ text: 'Done anyway.' }]),
+      history: [user('Press Go')],
+      host,
+      control: new RunControl(),
+      events: {
+        onText: () => {},
+        onCheckpoint: () => Promise.reject(new Error('QUOTA_BYTES quota exceeded')),
+        onCheckpointError: (error) => failures.push(error),
+      },
+    });
+    expect(outcome).toMatchObject({ status: 'answered', text: 'Done anyway.' });
+    expect(failures.length).toBeGreaterThan(0);
+  });
+
+  it('says so when the model answers with nothing', async () => {
+    const { host } = fakeHost();
+    const { promise } = run([{}], host);
+    expect(await promise).toEqual({ status: 'empty', text: emptyMessage('stop'), steps: 1 });
+    expect(emptyMessage('length')).toMatch(/output limit/);
+  });
+
+  it('ends the task when every tab it used is gone', async () => {
+    const gone = Object.assign(new Error('All of the task’s tabs were closed.'), { endsRun: true });
+    const { host } = fakeHost({
+      act: async () => {
+        throw gone;
+      },
+    });
+    const { promise } = run([{ calls: [{ name: 'click', input: { id: 1 } }] }], host);
+    await expect(promise).rejects.toBe(gone);
   });
 
   it('types and presses Enter for press_enter', async () => {
@@ -291,5 +424,33 @@ describe('runAgent', () => {
     expect(last).toContain('Shop A: $199');
     expect(last).toContain('Shop B: $189');
     expect(last).toContain('Noted (2 notes so far)');
+  });
+});
+
+describe('toModelMessages', () => {
+  it('keeps a past task’s notes with its reply, so a follow-up still has them', () => {
+    const history: ChatMessage[] = [
+      user('Find the cheapest tent'),
+      {
+        id: 'r',
+        role: 'assistant',
+        text: 'The Trail 2 is cheapest.',
+        status: 'done',
+        activity: [
+          { id: 'a', kind: 'step', label: 'Read shop.example', status: 'done' },
+          {
+            id: 'b',
+            kind: 'finding',
+            label: 'Note: Trail 2, $89…',
+            note: 'Trail 2, $89 at shop.example (Tent page)',
+            status: 'done',
+          },
+        ],
+      },
+    ];
+    const [, reply] = toModelMessages(history);
+    expect(reply?.content).toBe(
+      `The Trail 2 is cheapest.\n\n(${NOTES_HEADING})\n- Trail 2, $89 at shop.example (Tent page)`,
+    );
   });
 });

@@ -6,7 +6,33 @@ All notable changes to Tabnaut. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Retry from step N** and **Continue**: a task that stops with an error (a rate limit, a dropped
+  connection), at the step limit, going in circles or with no answer keeps its steps. Retry or
+  continue from where it stopped, or type a message to carry on.
+- Each browser window has its own chat and task, and only one task runs per window at a time.
+
+### Changed
+
+- A provider that stops sending is given up on (after 90 seconds without a word, or 300 seconds
+  before the first), instead of leaving the task on "Working…".
+- When several actions come in one reply and one opens a dialog, goes to another page or removes
+  what was shown, the rest are skipped and the model looks again, instead of clicking what was
+  behind it. Nothing runs after the task is done.
+- Element IDs are unique across a task's tabs: an ID from another tab is refused with where it is,
+  instead of clicking whatever has that number here.
+- Saved progress holds only what the model sees (no old pages or screenshots), and a full storage
+  area no longer stops the task. **New chat** waits until the task is stopped.
+- Steps that were running when a task stopped show as "Didn’t finish". An empty reply says the
+  model gave no answer, and why when it said.
+- Closing the tab a task was working in tells the model where the task went on. Closing all of its
+  tabs ends the task with a message, not an error.
+
 ### Security
+
+- A resumed task still knows which site each piece of text came from, and so does a follow-up
+  task in the same chat: a code from an earlier answer asks before it goes to another site.
 
 - Key presses get the same checks as typing and clicking. A key that types into a password, card
   or one-time-code field is refused, even one digit at a time. Enter and Space count as clicks with

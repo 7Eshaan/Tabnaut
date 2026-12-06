@@ -15,7 +15,7 @@ import type { PageAction, PerceptionApi } from './types';
 import { toolForms } from './webmcp';
 
 /** Bump when the API changes, so a reloaded extension replaces an old copy. */
-export const API_VERSION = 5;
+export const API_VERSION = 6;
 
 /** The answer when the page changed between the safety check and the action. */
 const CHANGED = {
@@ -109,13 +109,13 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
       watch = null;
       if (!current) return { ok: true, message: '', changed: false };
       await current.settle();
-      const { changed, effects } = current.finish();
+      const { changed, effects, moved } = current.finish();
       const message = effects.length
         ? effects.join(' ')
         : changed
           ? ''
           : 'Nothing visible changed.';
-      return { ok: true, message, changed };
+      return { ok: true, message, changed, ...(moved ? { moved } : {}) };
     },
     highlight(id, label) {
       const element = registry.resolve(id);

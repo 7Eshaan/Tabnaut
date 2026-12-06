@@ -7,6 +7,7 @@ import { type FormattedSnapshot, formatSnapshot } from '@/perception/format';
 import {
   type ElementRef,
   type FrameResult,
+  IdCounter,
   IdMap,
   mergeFrames,
   type PageSnapshot,
@@ -85,14 +86,27 @@ export function* controlsOf(nodes: readonly SnapNode[]): Generator<ControlNode> 
 
 export class PageReader {
   #ids = new Map<number, IdMap>();
+  #counter = new IdCounter();
 
   #idsFor(tabId: number): IdMap {
     let ids = this.#ids.get(tabId);
     if (!ids) {
-      ids = new IdMap();
+      ids = new IdMap(this.#counter);
       this.#ids.set(tabId, ids);
     }
     return ids;
+  }
+
+  /** Starts numbering afresh, for a new task: small IDs, unique across all its tabs. */
+  reset(): void {
+    this.#ids.clear();
+    this.#counter = new IdCounter();
+  }
+
+  /** The tab whose snapshot an ID came from, if any. */
+  ownerOf(id: number): number | undefined {
+    for (const [tabId, ids] of this.#ids) if (ids.resolve(id)) return tabId;
+    return undefined;
   }
 
   /** Where a page-wide element ID points, if it came from a snapshot of this tab. */

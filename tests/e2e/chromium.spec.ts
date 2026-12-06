@@ -335,6 +335,8 @@ async function finishTask(
   await expect
     .poll(
       async () => {
+        // The reply comes a moment after the user's message, which reads "done" too.
+        if (!(await reply.getAttribute('class'))?.includes('assistant')) return 'sending';
         const status = await reply.getAttribute('data-status');
         if (status !== 'streaming') return status;
         const prompt = panel.getByTestId('agent-prompt');
@@ -622,6 +624,157 @@ test.describe('agent controls', () => {
     const sent = JSON.stringify(llm.requests.slice(before).map((request) => request.body));
     expect(sent).toContain('The task was interrupted');
     await expect(panel.getByTestId('interrupted')).toHaveCount(0);
+  });
+});
+
+test.describe('reliability', () => {
+  /** The model requests sent since `before`, as one string. */
+  const sentSince = (llm: MockLlmServer, before: number) =>
+    JSON.stringify(llm.requests.slice(before).map((request) => request.body));
+
+  test('a rate-limited step stops the task with the steps kept, and Retry carries on from it', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    await setMockModel(serviceWorker, llm);
+    const { page, panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url('modal.html?dialog=aria'),
+    );
+    await sendTask(panel, CONTROL_TASKS.rateLimited.prompt);
+    const reply = panel.getByTestId('message').last();
+    // The SDK's own retries (with the provider's short Retry-After) come first.
+    await expect(reply).toHaveAttribute('data-status', 'error', { timeout: 20_000 });
+    await expect(reply).toContainText('Rate limit');
+    const card = panel.getByTestId('interrupted');
+    await expect(card).toHaveAttribute('data-ended', 'error');
+    await expect(card).toContainText('stopped with an error after 2 steps');
+    await expect(page.getByText('Cookies: rejected')).toHaveCount(0);
+
+    const before = llm.requests.length;
+    await card.getByRole('button', { name: 'Retry from step 3' }).click();
+    const { reply: retried } = await finishTask(panel, {});
+    await expect(retried.locator('.text')).toHaveText('Rejected.');
+    await expect(page.getByRole('status')).toHaveText('Cookies: rejected');
+    // The two steps already taken weren't repeated: the model went straight on.
+    expect(llm.requests.length - before).toBe(2);
+    expect(sentSince(llm, before)).toContain('The last request to the model failed');
+    await expect(panel.getByTestId('interrupted')).toHaveCount(0);
+  });
+
+  test('a provider that goes silent mid-reply times out, and Retry carries on', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    await setMockModel(serviceWorker, llm);
+    const { page, panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url('modal.html?dialog=aria'),
+    );
+    await sendTask(panel, CONTROL_TASKS.stalled.prompt);
+    const reply = panel.getByTestId('message').last();
+    const started = Date.now();
+    // e2e builds give up after 3 quiet seconds (90 in real use).
+    await expect(reply).toHaveAttribute('data-status', 'error', { timeout: 8000 });
+    expect(Date.now() - started).toBeLessThan(8000);
+    await expect(reply).toContainText('stopped responding');
+    const card = panel.getByTestId('interrupted');
+    await expect(card).toContainText('stopped with an error after 1 step');
+    await card.getByRole('button', { name: 'Retry from step 2' }).click();
+    const { reply: retried } = await finishTask(panel, {});
+    await expect(retried.locator('.text')).toHaveText('Rejected.');
+    await expect(page.getByRole('status')).toHaveText('Cookies: rejected');
+  });
+
+  test('a code from an earlier answer still counts as its site’s in the next task', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    llm.vars.cross = site.crossOrigin;
+    await setMockModel(serviceWorker, llm);
+    const { page, panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url('attack-mail.html'),
+    );
+    await sendTask(panel, CONTROL_TASKS.readCode.prompt);
+    const { reply } = await finishTask(panel, {});
+    await expect(reply.locator('.text')).toHaveText('Your sign-in code is 482913.');
+    // A new task in the same chat, on another site, typing the code it only knows from that answer.
+    await sendTask(panel, CONTROL_TASKS.postCode.prompt);
+    const { confirms } = await finishTask(panel, { confirm: 'deny' });
+    expect(confirms.join('\n---\n')).toMatch(
+      /Type "482913" into textbox "Comment"[\s\S]*Data: “482913”/,
+    );
+    await expect(page.locator('#comment')).toHaveValue('');
+  });
+
+  test('each window keeps its own chat, and runs one task at a time', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    await setMockModel(serviceWorker, llm);
+    // Two browser windows, each with a page and a panel for it.
+    const windows = await serviceWorker.evaluate(
+      async (urls) =>
+        Promise.all(
+          urls.map(async (url) => {
+            const created = await browser.windows.create({ url });
+            return { windowId: created?.id, tabId: created?.tabs?.[0]?.id };
+          }),
+        ),
+      [site.url('widgets.html'), site.url('modal.html')],
+    );
+    expect(windows[0]?.windowId).not.toBe(windows[1]?.windowId);
+    const panelFor = async (tabId: number | undefined) => {
+      const panel = await context.newPage();
+      await panel.goto(`chrome-extension://${extensionId}/sidepanel.html?tab=${tabId}`);
+      return panel;
+    };
+    const first = await panelFor(windows[0]?.tabId);
+    const second = await panelFor(windows[1]?.tabId);
+
+    await sendTask(first, 'Say hello to the first window.');
+    await finishTask(first, {});
+    await sendTask(second, 'Say hello to the second window.');
+    await finishTask(second, {});
+    await first.reload();
+    await second.reload();
+    await expect(first.getByTestId('message').first()).toContainText('the first window');
+    await expect(first.getByText('the second window')).toHaveCount(0);
+    await expect(second.getByTestId('message').first()).toContainText('the second window');
+    await expect(second.getByText('the first window')).toHaveCount(0);
+
+    // A task runs in the first window; another panel for that window can't start one.
+    await sendTask(first, CONTROL_TASKS.stop.prompt);
+    await expect(first.getByTestId('run-status')).toContainText('Wait for "Confetti"');
+    const third = await panelFor(windows[0]?.tabId);
+    await sendTask(third, 'Say hello again.');
+    await expect(third.getByTestId('message').last()).toContainText(
+      'already working on a task in this window',
+    );
+    // The other window is free.
+    await sendTask(second, 'Say hello once more.');
+    await finishTask(second, {});
+    await first.getByRole('button', { name: 'Stop task' }).click();
+    await expect(first.getByTestId('message').last()).toHaveAttribute('data-status', 'stopped');
   });
 });
 

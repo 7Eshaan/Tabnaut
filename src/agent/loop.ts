@@ -15,7 +15,7 @@ import {
 import type { ChatMessage } from '@/chat/types';
 import { isStopped, type RunControl, stopped } from './control';
 import { GUARD_WARNING, LoopGuard } from './guard';
-import { RESUME_NOTE, SYSTEM_PROMPT, TABS_NOTE, TAKEOVER_NOTE } from './prompt';
+import { SYSTEM_PROMPT, TABS_NOTE, TAKEOVER_NOTE } from './prompt';
 import { pruneOldPages } from './prune';
 import { type AgentHost, agentTools, type HostResult, type ResultTable } from './tools';
 
@@ -38,11 +38,13 @@ export interface AgentEvents {
   onStep?(event: StepEvent): void;
   /** Called after every complete step with everything needed to resume. */
   onCheckpoint?(messages: ModelMessage[], steps: number): void | Promise<void>;
+  /** Saving a checkpoint failed (storage full, say). The task goes on without one. */
+  onCheckpointError?(error: unknown): void;
   /** Tokens used by each model call, for the cost meter. */
   onUsage?(usage: LanguageModelUsage): void;
 }
 
-export type AgentStatus = 'answered' | 'done' | 'step-limit' | 'stuck' | 'planned';
+export type AgentStatus = 'answered' | 'done' | 'step-limit' | 'stuck' | 'planned' | 'empty';
 
 export interface AgentOutcome {
   status: AgentStatus;
@@ -62,8 +64,11 @@ export interface RunAgentOptions {
   host: AgentHost;
   control: RunControl;
   events: AgentEvents;
-  /** Continue an interrupted task from its checkpoint. */
-  resume?: { messages: ModelMessage[]; steps: number };
+  /**
+   * Continue a task from its checkpoint, after a note from Tabnaut (why it
+   * stopped) or with the user's own new message.
+   */
+  resume?: { messages: ModelMessage[]; steps: number; next: { note: string } | { user: string } };
   maxSteps?: number;
   /** Added after the user's latest message, labelled as from Tabnaut (e.g. a workflow's progress). */
   taskNote?: string;
@@ -77,19 +82,52 @@ export interface RunAgentOptions {
   endWhen?: (steps: number) => AgentOutcome | null;
 }
 
-/** Converts finished chat history into model messages. Failed or empty turns are skipped. */
+/**
+ * Converts finished chat history into model messages. Failed or empty turns
+ * are skipped. A task's notes come along with its reply, so a follow-up
+ * request still has what the task found, not just its summary.
+ */
 export function toModelMessages(history: readonly ChatMessage[]): ModelMessage[] {
   return history
     .filter((message) => message.text.trim() !== '' && message.status !== 'error')
-    .map((message) => ({ role: message.role, content: message.text }));
+    .map((message) => {
+      const notes = (message.activity ?? [])
+        .filter((item) => item.kind === 'finding')
+        .map((item) => `- ${item.note ?? item.label}`);
+      const content = notes.length
+        ? `${message.text}\n\n(${NOTES_HEADING})\n${notes.join('\n')}`
+        : message.text;
+      return { role: message.role, content };
+    });
 }
+
+/** Introduces a past task's notes in the history. */
+export const NOTES_HEADING = 'Notes Tabnaut saved during that task';
 
 export const STUCK_MESSAGE =
   'I stopped because I kept repeating the same steps without making progress. Tell me how you’d like to continue.';
 
 export function stepLimitMessage(steps: number): string {
-  return `I stopped after ${steps} steps, the limit for one request. Say “continue” to keep going.`;
+  return `I stopped after ${steps} steps, the limit for one request. Choose Continue to keep going where I left off.`;
 }
+
+/** The reply when the model ended a turn without saying anything. */
+export function emptyMessage(reason: string | undefined): string {
+  const why =
+    reason === 'length'
+      ? ' It reached its output limit.'
+      : reason === 'content-filter'
+        ? ' The provider’s content filter held it back.'
+        : '';
+  return `The model returned no answer.${why} Try again, or rephrase the request.`;
+}
+
+/** Calls that only look, so they never make the rest of a reply out of date. */
+const LOOKS = new Set(['read_page', 'extract', 'list_tabs', 'wait_for', 'note', 'ask_user']);
+
+const SKIPPED =
+  'Skipped: an earlier step in this reply changed the page, so this step was chosen for a view that is gone. Look at the new page and decide again.';
+const AFTER_DONE = 'Skipped: the task is already done.';
 
 /**
  * Adds the task's tabs after the user's latest message, so "this page" has a
@@ -136,9 +174,15 @@ export async function runAgent({
   extraTools,
   endWhen,
 }: RunAgentOptions): Promise<AgentOutcome> {
-  let messages: ModelMessage[] = resume
-    ? [...resume.messages, { role: 'user', content: RESUME_NOTE }]
-    : await withTabs(toModelMessages(history), host, taskNote);
+  let messages: ModelMessage[] = !resume
+    ? await withTabs(toModelMessages(history), host, taskNote)
+    : 'note' in resume.next
+      ? [...resume.messages, { role: 'user', content: resume.next.note }]
+      : await withTabs(
+          [...resume.messages, { role: 'user', content: resume.next.user }],
+          host,
+          taskNote,
+        );
   let steps = resume?.steps ?? 0;
   const startSteps = steps;
   const guard = new LoopGuard();
@@ -146,11 +190,19 @@ export async function runAgent({
   let stuck = false;
   let answer = '';
   const failed = new Set<string>();
+  /** A call earlier in the current reply moved the page on (see HostResult.moved). */
+  let moved = false;
 
   const allTools: ToolSet = agentTools(host, {
     beforeStep: () => control.gate(),
+    skip: (tool, callId) => {
+      const why = finished ? AFTER_DONE : moved && !LOOKS.has(tool) ? SKIPPED : null;
+      if (why) failed.add(callId);
+      return why;
+    },
     afterStep: (tool, input, result: HostResult, callId) => {
       if (result.ok === false) failed.add(callId);
+      if (result.moved && !LOOKS.has(tool)) moved = true;
       const verdict = guard.record(tool, input, result.url ?? '', result.changed);
       if (verdict === 'stop') {
         stuck = true;
@@ -163,6 +215,8 @@ export async function runAgent({
     },
     failure: (error, callId) => {
       if (isStopped(error) || control.signal.aborted) throw stopped();
+      // Some failures end the task (every tab it used was closed).
+      if ((error as { endsRun?: boolean } | null)?.endsRun) throw error;
       failed.add(callId);
       return error instanceof Error ? error.message : String(error);
     },
@@ -174,6 +228,17 @@ export async function runAgent({
     ...extraTools,
   };
 
+  /** Saves where the task is. Failing to save doesn't stop the task. */
+  const checkpoint = async () => {
+    try {
+      await events.onCheckpoint?.(messages, steps);
+    } catch (error) {
+      events.onCheckpointError?.(error);
+    }
+  };
+  // Saved before the first step too, so a failure on it can be retried.
+  await checkpoint();
+
   for (;;) {
     await control.gate();
     if (control.consumeTakeOver()) {
@@ -184,6 +249,7 @@ export async function runAgent({
       return { status: 'step-limit', text: stepLimitMessage(maxSteps), steps };
     }
     steps++;
+    moved = false;
 
     const result = streamText({
       model,
@@ -224,6 +290,8 @@ export async function runAgent({
           break;
         case 'tool-error':
           if (isStopped(part.error)) throw stopped();
+          // A failure that ends the task (every tab it used is gone) isn't the model's to handle.
+          if ((part.error as { endsRun?: boolean } | null)?.endsRun) throw part.error;
           events.onStep?.({
             type: 'error',
             id: part.toolCallId,
@@ -245,7 +313,7 @@ export async function runAgent({
     } catch {
       // Some servers don't report usage; the meter just doesn't count this call.
     }
-    await events.onCheckpoint?.(messages, steps);
+    await checkpoint();
 
     if (calledTools) {
       if (text.trim()) events.onNarration?.(text);
@@ -266,6 +334,10 @@ export async function runAgent({
     const ended = endWhen?.(steps);
     if (ended) return ended;
     if (stuck) return { status: 'stuck', text: STUCK_MESSAGE, steps };
-    if (!calledTools) return { status: 'answered', text: answer, steps };
+    if (!calledTools) {
+      if (answer.trim()) return { status: 'answered', text: answer, steps };
+      const reason = await Promise.resolve(result.finishReason).catch(() => undefined);
+      return { status: 'empty', text: emptyMessage(reason), steps };
+    }
   }
 }
