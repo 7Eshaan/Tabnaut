@@ -98,8 +98,10 @@ export const settingsSchema = z.object({
       approval: z.enum(['risky', 'every']).default('risky'),
       /** Write a plan for the user to review and edit before a task acts. */
       planFirst: z.boolean().default(false),
+      /** Keep a journal of tasks on this device (ADR 0028). */
+      journal: z.boolean().default(true),
     })
-    .default({ trustedInput: false, approval: 'risky', planFirst: false }),
+    .default({ trustedInput: false, approval: 'risky', planFirst: false, journal: true }),
 });
 export type Settings = z.infer<typeof settingsSchema>;
 

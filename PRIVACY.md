@@ -1,8 +1,9 @@
 # Tabnaut privacy policy
 
-**Effective:** 5 December 2026. Applies to Tabnaut 0.1.0 and later, in Chrome and Firefox. The
-parts on saved workflows and site tools apply from 0.2.0, the first release that has them, and
-the parts on plans and fill-in values from 0.4.0.
+**Effective:** 6 December 2026. Applies to Tabnaut 0.1.0 and later, in Chrome and Firefox. The
+parts on saved workflows and site tools apply from 0.2.0, the first release that has them, the
+parts on plans and fill-in values from 0.4.0, and the parts on the journal from the first release
+after 0.4.0.
 
 Tabnaut is a browser extension that carries out tasks on web pages using an AI model **you**
 choose. It has no server of its own and no accounts. Nobody behind Tabnaut can see what you do with
@@ -20,6 +21,7 @@ it.
 | Saved workflows: the request, the address it started on, and its steps, including the text it typed (except for steps marked *Ask each time*) and the names of the elements it used | When you choose *Save as workflow* | Stored in the browser; never sent anywhere. When you run one, it works like any task: the model provider sees it only if the model is needed to finish |
 | Values you fill in when running a workflow that asks for them | When you run it | Typed into the page by the workflow, and shown in that run's conversation. Not saved with the workflow. The model provider sees them only if the model is needed to finish |
 | A plan, when *Plan first* is on | While a task is planned and run | To the model provider you configured, with your request, and shown in the panel |
+| The journal: for each task, your request, its steps and what came of them (which can include page text), your answers to its questions and confirmations, what was refused, how it ended, the model and the tokens used | While a task runs, unless you turn the journal off in Settings | Stored in the browser; never sent anywhere. Saved as a file only when you choose to. Values you fill in for a workflow are left out |
 | Arguments for a site's own tools (WebMCP) | When the model uses a tool the page offers | To that page, which may send them to its site, as with a form. Arguments carrying information from another site need your OK first |
 
 The model provider is the company or server you pick in Settings: for example Anthropic, OpenAI,
@@ -53,6 +55,12 @@ redirects. All connections to hosted providers use HTTPS.
   the text a task typed (for example a name or email address), so they'll type it again when run,
   except for steps you marked *Ask each time*: for those, neither the typed text nor the values
   you fill in later are saved. Delete one from the *Saved workflows* list in the panel.
+- **The journal** is kept in local extension storage too, on this device only: the last 50
+  tasks, older ones deleted as new ones come. Unlike the conversation, it stays after the browser
+  closes, so it can hold your requests, your answers and text from the pages a task read. Values
+  you fill in for a saved workflow are replaced by their names (such as ‹Email›). Clear it with
+  *Clear journal* in the panel's Journal, and turn it off with *Keep a journal of tasks* in
+  Settings.
 - **The current conversation and a task's progress** are kept in session storage
   (`storage.session`), one for each browser window. It lives in memory and is cleared when that
   window or the browser closes. A task that stopped short (with an error, or at the step limit)
@@ -62,14 +70,14 @@ redirects. All connections to hosted providers use HTTPS.
   Settings. You can remove it with that switch or in the browser's extension settings.
 
 To delete everything Tabnaut stores, start a new chat (clears the conversation), delete your saved
-workflows, remove your key in Settings, or uninstall the extension, which removes all of its
+workflows, clear the journal, remove your key in Settings, or uninstall the extension, which removes all of its
 storage.
 
 ## Permissions
 
 | Permission | Why |
 |---|---|
-| `storage` | Keep your settings and saved workflows, and the conversation while the browser is open. |
+| `storage` | Keep your settings, saved workflows and journal, and the conversation while the browser is open. |
 | `tabs` | Know which tab you're on (to offer "Allow on this site") and list the tabs a task uses. |
 | `tabGroups` | Put the tabs a task opens into one group named *Tabnaut*, where the browser supports tab groups. |
 | `scripting` | Run the page reader on a site you've allowed, when a task needs it, and use the tools that site offers to agents. |

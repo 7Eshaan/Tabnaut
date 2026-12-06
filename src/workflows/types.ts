@@ -73,6 +73,11 @@ export const workflowSchema = z.object({
    * finishes it from where the steps leave off.
    */
   finish: z.enum(['summary', 'model']),
+  /**
+   * The sites a run may use (see `task-sites.ts`). Workflows saved before site
+   * sets have none: their start and the addresses their steps open are used.
+   */
+  sites: z.array(z.string().min(1).max(300)).max(50).optional(),
   createdAt: z.number(),
 });
 
@@ -85,4 +90,6 @@ export interface WorkflowDraft {
   startUrl: string;
   steps: WorkflowStep[];
   finish: Workflow['finish'];
+  /** The sites the task was limited to, or for a task on any site, the sites it used. */
+  sites?: string[];
 }

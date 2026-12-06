@@ -18,6 +18,9 @@ import icon from '@/assets/icon.svg';
 import { loadChat, saveChat } from '@/chat/chat-store';
 import { markdownText } from '@/chat/markdown';
 import type { ChatActivity, ChatMessage } from '@/chat/types';
+import { JournalRecorder } from '@/journal/recorder';
+import { clearJournal, loadIndex, watchJournal } from '@/journal/store';
+import type { JournalSummary } from '@/journal/types';
 import { createModel } from '@/llm/create-model';
 import { describeError } from '@/llm/errors';
 import { addUsage, formatUsage, NO_USAGE, pricingFor } from '@/llm/pricing';
@@ -35,6 +38,7 @@ import { SiteTools } from '@/page/site-tools';
 import { DebuggerInput, debuggerApi } from '@/page/trusted-input';
 import type { ConfirmRequest } from '@/safety/policy';
 import { Provenance } from '@/safety/provenance';
+import { type SiteSet, siteOf, sitesNote, unique, workflowSites } from '@/safety/task-sites';
 import { isPingResponse, type PingRequest, type PingResponse } from '@/shared/messages';
 import {
   defaultSettings,
@@ -53,12 +57,14 @@ import { runWorkflow } from '@/workflows/replay';
 import { deleteWorkflow, loadWorkflows, saveWorkflow, watchWorkflows } from '@/workflows/store';
 import type { Workflow } from '@/workflows/types';
 import Inspector from './Inspector.svelte';
+import Journal from './Journal.svelte';
 import Markdown from './Markdown.svelte';
 import PlanCard from './PlanCard.svelte';
 import ResultTable from './ResultTable.svelte';
 import RunBar, { type AgentPrompt } from './RunBar.svelte';
 import SaveWorkflow from './SaveWorkflow.svelte';
 import SiteBar from './SiteBar.svelte';
+import TaskSites from './TaskSites.svelte';
 import Workflows from './Workflows.svelte';
 
 type Status =
@@ -88,6 +94,13 @@ let access = $state<PageAccess>({ state: 'no-tab' });
 let allSites = $state(false);
 let inspecting = $state(false);
 let showWorkflows = $state(false);
+let showJournal = $state(false);
+/** The journal's list of runs, newest first. */
+let journalRuns = $state<JournalSummary[]>([]);
+/** The run being recorded in this panel, while a task runs. */
+let activeJournal = $state<string | null>(null);
+/** Keeps the running task's journal record (ADR 0028). */
+let journal: JournalRecorder | null = null;
 let workflows = $state<Workflow[]>([]);
 /** The reply whose "Save as workflow" form is open. */
 let saving = $state<string | null>(null);
@@ -102,6 +115,12 @@ let lastEventAt = $state(0);
 let now = $state(Date.now());
 let runUsage = $state('');
 let pending = $state<PendingPrompt | null>(null);
+/** Sites the user added for tasks in this chat, besides the one each starts on (ADR 0027). */
+let extraSites = $state<string[]>([]);
+/** The user chose to let tasks use any site they allow. */
+let anySite = $state(false);
+/** The sites the running task may use (the user can add some while it runs). */
+let runSites = $state<SiteSet | null>(null);
 let interrupted = $state<AgentCheckpoint | null>(null);
 /** A plan waiting for the user: approve it (as edited) or turn it down. */
 let planReview = $state<{ resolve: (steps: string[] | null) => void } | null>(null);
@@ -126,6 +145,11 @@ const actor = new PageActor(reader, () => (settings.agent.trustedInput ? trusted
 const siteTools = new SiteTools(reader);
 
 const resolved: ResolveResult = $derived(resolveProvider(settings));
+/** The site of the current tab, where the next task starts. */
+const startSite = $derived(
+  access.state === 'allowed' || access.state === 'needs-permission' ? siteOf(access.url) : null,
+);
+const nextSites: SiteSet = $derived(anySite ? 'any' : unique([startSite, ...extraSites]));
 const busy = $derived(control !== null);
 const answering = $derived(pending?.kind === 'question');
 const canSend = $derived(input.trim() !== '' && (answering || (resolved.ok && !busy)));
@@ -203,6 +227,8 @@ onMount(() => {
   void refreshAccess();
   void loadWorkflows().then((loaded) => (workflows = loaded));
   const stopWorkflows = watchWorkflows((changed) => (workflows = changed));
+  void loadIndex().then((loaded) => (journalRuns = loaded));
+  const stopJournal = watchJournal((changed) => (journalRuns = changed));
   const stopSettings = watchSettings((changed) => (settings = changed));
   const stopTab = watchCurrentTab(() => void refreshAccess());
   const stopPermissions = watchPermissions(() => void refreshAccess());
@@ -222,6 +248,7 @@ onMount(() => {
     clearInterval(ticker);
     document.removeEventListener('visibilitychange', onVisibility);
     stopWorkflows();
+    stopJournal();
     stopSettings();
     stopTab();
     stopPermissions();
@@ -273,6 +300,8 @@ async function newChat() {
   await loaded;
   messages = [];
   interrupted = null;
+  extraSites = [];
+  anySite = false;
   persistChat();
   if (windowId !== null) void clearCheckpoint(windowId);
 }
@@ -345,12 +374,14 @@ function updateActivity(live: ChatMessage, event: StepEvent, host: BrowserHost) 
   if (index >= 0) list[index] = item;
   else list.push(item);
   live.activity = list;
+  journal?.saw(item.id);
   lastEventAt = Date.now();
   void scrollToEnd();
 }
 
 function addActivity(live: ChatMessage, item: ChatActivity) {
   live.activity = [...(live.activity ?? []), item];
+  journal?.saw(item.id);
   lastEventAt = Date.now();
   void scrollToEnd();
 }
@@ -361,9 +392,11 @@ interface StartOptions {
   tabId: number;
   /** The tab's address when the task was sent (where a saved workflow starts). */
   startUrl?: string;
+  /** The sites the task may use; a resumed task keeps its own. */
+  sites?: SiteSet;
   resume?: Pick<
     AgentCheckpoint,
-    'messages' | 'steps' | 'tabs' | 'plan' | 'planProgress' | 'provenance'
+    'messages' | 'steps' | 'tabs' | 'plan' | 'planProgress' | 'provenance' | 'sites'
   > & {
     /** Tabnaut's note on why it stopped, or the user's own message to continue with. */
     next: { note: string } | { user: string };
@@ -407,6 +440,7 @@ async function runTask({
   task,
   tabId,
   startUrl = '',
+  sites,
   resume,
   workflow,
   values = {},
@@ -445,6 +479,7 @@ async function runTask({
   lastEventAt = runStartedAt;
   runUsage = '';
   interrupted = null;
+  runSites = resume?.sites ?? sites ?? nextSites;
 
   // Where text came from: the user's own messages may go anywhere. A resumed
   // task knows what it saw before, and earlier replies keep where their data came from.
@@ -468,6 +503,22 @@ async function runTask({
   // A new task's steps are recorded, so it can be saved as a workflow if it goes well.
   const recorder = resume || workflow ? null : new WorkflowRecorder();
 
+  // The journal keeps a record of the run on this device, without fill-in values.
+  journal = settings.agent.journal
+    ? new JournalRecorder(
+        {
+          task,
+          sites: savedSites,
+          ...(workflow ? { workflow: workflow.name } : {}),
+          ...(resume ? { continued: true } : {}),
+          values,
+        },
+        () => live,
+      )
+    : null;
+  activeJournal = journal?.id ?? null;
+  void journal?.start();
+
   const host = new BrowserHost({
     tabId,
     ...(resume?.tabs ? { tabs: resume.tabs } : {}),
@@ -477,12 +528,14 @@ async function runTask({
     siteTools,
     control: run,
     requestAccess: ({ host: siteHost, url }) => {
+      const activity = crypto.randomUUID();
       addActivity(live, {
-        id: crypto.randomUUID(),
+        id: activity,
         kind: 'note',
         label: `Waiting for access to ${siteHost}`,
         status: 'running',
       });
+      journal?.mark(activity, 'access');
       return new Promise<boolean>((resolve) => {
         pending = {
           kind: 'access',
@@ -495,12 +548,14 @@ async function runTask({
               last.status = granted ? 'done' : 'error';
               last.label = granted ? `Allowed on ${siteHost}` : `Not allowed on ${siteHost}`;
             }
+            journal?.changed();
             resolve(granted);
           },
         };
       });
     },
     approval: () => settings.agent.approval,
+    sites: () => runSites ?? 'any',
     provenance,
     confirm: (request) => {
       const activity = crypto.randomUUID();
@@ -510,6 +565,7 @@ async function runTask({
         label: `Asked you: ${request.step}`,
         status: 'running',
       });
+      journal?.mark(activity, 'confirm');
       return new Promise<boolean>((resolve) => {
         pending = { kind: 'confirm', request, resolve, activity };
       });
@@ -528,6 +584,7 @@ async function runTask({
   });
 
   const onStep = (event: StepEvent) => {
+    if (event.type === 'result') journal?.result(event.id, event.output);
     updateActivity(live, event, host);
     if (!recorder) return;
     if (event.type === 'call') {
@@ -573,7 +630,11 @@ async function runTask({
   const agent = async (taskNote?: string) => {
     live.model = modelLabel;
     const plan = followed;
-    const notes = [taskNote, plan && !resume ? planNote(plan) : undefined].filter(Boolean);
+    const notes = [
+      taskNote,
+      resume ? undefined : sitesNote(runSites ?? 'any'),
+      plan && !resume ? planNote(plan) : undefined,
+    ].filter(Boolean);
     return runAgent({
       model: await createModel(provider),
       history,
@@ -596,6 +657,7 @@ async function runTask({
               task,
               messages: saved,
               steps,
+              sites: savedSites(),
               ...(plan ? { plan, planProgress: $state.snapshot(live.plan?.progress) ?? {} } : {}),
             },
             provenance,
@@ -675,7 +737,11 @@ async function runTask({
     if (recorder && !live.outcome && live.plan?.state !== 'cancelled') {
       const answered = outcome.status === 'answered' || Boolean(outcome.table);
       const draft = recorder.draft(task, startUrl, answered);
-      if (draft) live.draft = draft;
+      if (draft) {
+        // A workflow keeps the task's sites, or for a task on any site, the ones it used.
+        const used = savedSites();
+        live.draft = { ...draft, sites: used === 'any' ? host.visitedSites : used };
+      }
     }
   } catch (error) {
     if (run.signal.aborted) {
@@ -698,6 +764,12 @@ async function runTask({
     // Steps cut short by a stop or an error never finished.
     for (const item of live.activity ?? []) if (item.status === 'running') item.status = 'stopped';
     live.ms = (live.ms ?? 0) + Date.now() - runStartedAt;
+    // The final record, with the task's sites before they're cleared.
+    const record = journal;
+    journal = null;
+    activeJournal = null;
+    void record?.end();
+    runSites = null;
     announcement = replyAnnouncement(live);
     // The answer, a result table and "Save as workflow" arrive last: show them.
     void scrollToEnd();
@@ -732,6 +804,7 @@ async function send() {
       item.status = 'done';
       item.detail = `You: ${text}`;
     }
+    journal?.changed();
     question.resolve(text);
     return;
   }
@@ -763,7 +836,8 @@ async function send() {
       });
       return;
     }
-    await startRun({ history, task: text, tabId: tab.id, startUrl: tab.url ?? '' });
+    const sites: SiteSet = anySite ? 'any' : unique([siteOf(tab.url ?? ''), ...extraSites]);
+    await startRun({ history, task: text, tabId: tab.id, startUrl: tab.url ?? '', sites });
   } finally {
     starting = false;
   }
@@ -784,7 +858,25 @@ function resumeState(checkpoint: AgentCheckpoint) {
     ...(checkpoint.tabs ? { tabs: checkpoint.tabs } : {}),
     ...(checkpoint.plan ? { plan: checkpoint.plan, planProgress: checkpoint.planProgress } : {}),
     ...(checkpoint.provenance ? { provenance: checkpoint.provenance } : {}),
+    ...(checkpoint.sites ? { sites: checkpoint.sites } : {}),
   };
+}
+
+/** The running task's sites, as plain data to save. */
+function savedSites(): string[] | 'any' {
+  const sites = $state.snapshot(runSites) ?? 'any';
+  return sites === 'any' ? 'any' : [...sites];
+}
+
+/** Adds a site for tasks in this chat, and to the running task if there is one. */
+function addSite(site: string) {
+  if (site !== startSite && !extraSites.includes(site)) extraSites = [...extraSites, site];
+  if (runSites && runSites !== 'any' && !runSites.includes(site)) runSites = [...runSites, site];
+  announcement = `Added ${site} to the sites tasks can use.`;
+}
+
+function removeSite(site: string) {
+  extraSites = extraSites.filter((entry) => entry !== site);
 }
 
 /** Runs a saved workflow in the current tab, as a new request in the chat. */
@@ -810,7 +902,14 @@ async function runSaved(saved: Workflow, values: FillInValues) {
     persistChat();
     return;
   }
-  await startRun({ history, task: workflow.prompt, tabId: tab.id, workflow, values });
+  await startRun({
+    history,
+    task: workflow.prompt,
+    tabId: tab.id,
+    workflow,
+    values,
+    sites: workflowSites(workflow),
+  });
 }
 
 async function saveDraft(message: ChatMessage, name: string, asks: Record<number, string>) {
@@ -831,7 +930,18 @@ async function saveDraft(message: ChatMessage, name: string, asks: Record<number
 
 function toggleWorkflows() {
   showWorkflows = !showWorkflows;
-  if (showWorkflows) inspecting = false;
+  if (showWorkflows) {
+    inspecting = false;
+    showJournal = false;
+  }
+}
+
+function toggleJournal() {
+  showJournal = !showJournal;
+  if (showJournal) {
+    inspecting = false;
+    showWorkflows = false;
+  }
 }
 
 /** Picks a saved task up again: after the panel closed, an error, the step limit... */
@@ -908,6 +1018,7 @@ function answerConfirm(allowed: boolean) {
     item.status = allowed ? 'done' : 'error';
     item.label = `${allowed ? 'You allowed' : 'You didn’t allow'}: ${request.request.step}`;
   }
+  journal?.changed();
   request.resolve(allowed);
 }
 
@@ -1066,7 +1177,10 @@ const OUTCOME_TAGS = {
       title="What Tabnaut sees on this page"
       onclick={() => {
         inspecting = !inspecting;
-        if (inspecting) showWorkflows = false;
+        if (inspecting) {
+          showWorkflows = false;
+          showJournal = false;
+        }
       }}
     >
       <Icon name="scan" />
@@ -1081,6 +1195,17 @@ const OUTCOME_TAGS = {
       onclick={toggleWorkflows}
     >
       <Icon name="workflow" />
+    </button>
+    <button
+      class="icon"
+      class:active={showJournal}
+      type="button"
+      aria-label="Journal"
+      aria-pressed={showJournal}
+      title="Journal of tasks"
+      onclick={toggleJournal}
+    >
+      <Icon name="history" />
     </button>
     <button
       class="icon"
@@ -1110,6 +1235,14 @@ const OUTCOME_TAGS = {
   <main class="scroll" bind:this={scroller} tabindex="0" aria-label="Conversation and tools">
     {#if inspecting}
       <Inspector {access} {reader} {allSites} onclose={() => (inspecting = false)} />
+    {:else if showJournal}
+      <Journal
+        runs={journalRuns}
+        active={activeJournal}
+        keeping={settings.agent.journal}
+        onclear={clearJournal}
+        onclose={() => (showJournal = false)}
+      />
     {:else if showWorkflows}
       <Workflows
         {workflows}
@@ -1303,6 +1436,14 @@ const OUTCOME_TAGS = {
       </div>
     {/if}
     <SiteBar {access} onallow={allowSite} />
+    <TaskSites
+      sites={runSites ?? nextSites}
+      start={startSite}
+      {busy}
+      onadd={addSite}
+      onremove={removeSite}
+      onany={(any) => (anySite = any)}
+    />
     <div class="box">
       <textarea
         bind:this={composer}

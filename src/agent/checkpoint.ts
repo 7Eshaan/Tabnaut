@@ -33,6 +33,8 @@ export interface AgentCheckpoint {
   planProgress?: Record<number, 'done' | 'skipped'>;
   /** Where the text the task saw came from, so a resumed task still checks it. */
   provenance?: ProvenanceState;
+  /** The sites the task may use (see `task-sites.ts`). Unset in checkpoints from before site sets. */
+  sites?: string[] | 'any';
   /** Set when the task stopped without finishing. Unset: the panel closed while it ran. */
   ended?: CheckpointEnd;
   savedAt: number;

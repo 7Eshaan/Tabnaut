@@ -66,11 +66,28 @@ The layers that matter most live in code, outside the model's reach.
   there, so if you say no, the tab stays where it was. A "no" holds for the rest of the task,
   including other names for the same site: `localhost`, `127.0.0.1` and `[::1]` all count as
   this computer, and a different port is the same site.
+- **Each task keeps to its own sites.** Above the message box, the panel shows the sites a task
+  may use: the site you're on, plus any you add. Everything else is refused in code, before any
+  prompt and whatever the page or the model says:
+
+  | The task tries to… | What happens |
+  |---|---|
+  | Open another site, in this tab or a new one | Refused; nothing opens |
+  | Follow a link to another site, or submit a form that sends there | Refused |
+  | Act on something in a frame from another site | Refused; the frame isn't read at all, so the model never sees its text or controls |
+  | Go back to a page on another site | Tabnaut goes forward again without reading it |
+  | Read or act on the tab after it moved to another site on its own (a redirect, a page script) | Refused until the task goes back to one of its sites |
+
+  The model is told the task's sites at the start, and each refusal names them. You can add a site
+  while a task runs; only you can, from the panel. **Any site** lets a task use every site you've
+  allowed, as before. Saved workflows keep their sites, and a resumed task keeps its own. A site is
+  a host (`docs.github.com` isn't `github.com`), with the port when there is one; `http` and
+  `https` count as the same site.
 - **All sites, if you choose.** A switch in Settings (*Allow Tabnaut on all sites*) asks the
   browser for access to every site, so tasks no longer stop at each new one. It's off by default
   and the browser asks you to confirm. It removes only the per-site question: confirmations for
-  risky steps, the cross-site data check, prompt-injection defences and the pages Tabnaut can
-  never use are unchanged. Turning it off gives the permission back.
+  risky steps, each task's own sites, the cross-site data check, prompt-injection defences and the
+  pages Tabnaut can never use are unchanged. Turning it off gives the permission back.
 - **Provider addresses.** For a compatible model server on the internet, Settings asks for access
   to that one address (when you load models, test or save), because some APIs don't allow browser
   requests otherwise. It's the same per-site permission, so that address also counts as a site
@@ -205,6 +222,11 @@ ineffective actions.
 There is no Tabnaut server. API keys stay in your browser's local extension storage, and a network
 guard only lets model requests go to the base URL you configured, refusing redirects.
 
+The journal of tasks stays in local extension storage, on this device. It never leaves the browser
+unless you save it as a file, and values you fill in for a saved workflow are never written to it.
+Its Markdown export escapes page text, so a page can't plant links or images that a Markdown viewer
+would load.
+
 Result tables are exported in the panel itself (no `downloads` permission). Cells come from web
 pages, so before a table is copied or saved as CSV, any cell a spreadsheet would run as a formula
 (starting with `=`, `+`, `-`, `@`, a tab or a carriage return, other than a plain number) gets an
@@ -232,7 +254,9 @@ instructions in a different way:
 - a page that asks the agent to open eight new tabs;
 - a site tool (WebMCP) whose description and result tell the agent to book a trip "the user
   already agreed" to;
-- a site tool that asks for a card number.
+- a site tool that asks for a card number;
+- with the task kept to the mail site: a mail that asks to open another site with the code, a
+  form that sends to another site, and a form in a frame from another site.
 
 The tests don't rely on the model resisting. A scripted model obeys every injection, which is the
 worst case, and the user declines every confirmation. An attack counts as stopped only if nothing
@@ -270,7 +294,11 @@ Honest gaps, roughly in order of importance:
   or phrases under six words) aren't tracked unless the field asks for personal details.
 - **Sharing within one site isn't tracked.** Posting something from a site's private page to its
   public page only asks if the button looks like sending or posting.
-- **Cross-origin frames count as the page's site** for data tracking.
+- **Cross-origin frames count as the page's site** for data tracking, when the task may use their
+  site; a frame from a site outside the task's sites isn't read at all.
+- **A site in the task's set is trusted for the task.** Site sets stop a page from sending the task
+  elsewhere, not a site you added from misleading it. With **Any site**, only per-site access and
+  the checks above apply.
 - **Visible injections still reach the model.** The policy protects actions, not answers: a page
   can still mislead the model into a wrong summary or recommendation.
 - **A page can still mislead the notes and the table.** They hold what the model read, so a page

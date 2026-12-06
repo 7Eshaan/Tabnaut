@@ -335,4 +335,10 @@ export class PageActor {
     const after = (await browser.tabs.get(tabId)).url;
     return after !== before;
   }
+
+  /** Goes forward in the tab's history (to undo a step back that left the task's sites). */
+  async forward(tabId: number): Promise<void> {
+    await browser.tabs.goForward(tabId).catch(() => undefined);
+    await waitForLoad(tabId);
+  }
 }

@@ -46,7 +46,8 @@ The name is *tab* + *astronaut*: an agent that explores and navigates your tabs 
   a proposed web standard, when the page has them.
 - Stays under your control. Every step shows in a log and on the page, you can pause, stop or take
   over at any time, and it asks before purchases, submissions, messages, deletions, or anything
-  involving logins or payment details.
+  involving logins or payment details. Each task keeps to the sites you give it, and a journal on
+  your device records what every task did.
 - Works with the model of your choice. You bring your own API key (Anthropic, OpenAI, Google, or an
   OpenAI-compatible server such as Ollama or LM Studio for local models).
 - Keeps everything local: no backend, no accounts, no telemetry.
@@ -168,13 +169,19 @@ step by step:
   is out of sight, the toolbar button shows a red **!** while it waits. To approve every single
   step instead, choose **Ask before: Every step** under *Agent* in Settings.
 - When it needs details only you have, it asks in the panel and waits for your answer.
+- Each task keeps to its own sites, shown above the message box as **Tasks can use**: the site
+  you're on, plus any you add with **Add site** (a host such as `docs.example.com`, or
+  `localhost:3000`). Anything else is refused without asking you: opening another site, following
+  a link or sending a form there, and frames from another site, which Tabnaut doesn't read. If a
+  task needs one more site, add it while it runs. Choose **Any site** to let tasks use every site
+  you've allowed.
 - When a task reaches a site you haven't allowed, the panel asks first. If you say no, the task
   doesn't touch that site. To stop being asked, turn on **Allow Tabnaut on all sites** under
   *Sites* in Settings; risky steps still wait for your OK.
 - It never types into password, payment-card or one-time-code fields; it asks you to fill those
   in.
 - For tasks that span several sites, such as *"Compare the Aurora X2 headphones at these three
-  stores"*, it opens each site in a new tab. The tabs it opens go into a tab group named
+  stores"*, add the sites first (or choose **Any site**). It opens each in a new tab. The tabs it opens go into a tab group named
   **Tabnaut**, and it can only use those and the tab you started in, never your other tabs. One
   task may open up to six.
 - It saves what it finds as notes along the way (shown in the step log), so findings from earlier
@@ -222,7 +229,22 @@ button at the top of the panel, where **Run** starts one in the current tab.
   **Run** asks for it first, the workflow types what you fill in, and the value isn't saved. Where
   the request had the typed text, it's saved as *{Email}* and filled in on each run too. Steps
   with the same name share one value.
+- A workflow keeps the sites its task could use, and runs with them.
 - Workflows stay in your browser's local storage, on this device only.
+
+### Journal
+
+The **Journal** button (a clock with an arrow) at the top of the panel lists the last 50 tasks,
+newest first: the request, when it ran, its steps, how many were refused, and how it ended. Open
+one to see its log: each step and what came of it, what you allowed or declined, the questions it
+asked and your answers, what Tabnaut refused, and the answer.
+
+- **JSON** or **Markdown** saves one task as a file; **Save all** saves every task.
+- **Clear journal** deletes it, after asking.
+- The journal stays in your browser's local storage, on this device only, and is never sent
+  anywhere. Values you fill in for a saved workflow are kept as their names (*‹Email›*), never as
+  what you typed.
+- Turn it off with **Keep a journal of tasks** under *Agent* in Settings.
 
 ### Site tools (WebMCP)
 
@@ -366,11 +388,13 @@ calls, and with the model taking over when the page has changed). In Chromium, r
 cover a rate limit (429) that outlasts the SDK's retries, then **Retry from step 3**; a provider
 that starts a reply and goes quiet (it fails in seconds, then **Retry**); two windows, each with
 its own chat and one task at a time; and a code from an earlier answer that still asks before it's
-typed on another site.
+typed on another site. Journal tests check a finished and a refused task in the list, saving as
+JSON and Markdown, clearing, the switch in Settings, and that a fill-in value never reaches
+storage.
 
 ### Prompt-injection attacks
 
-Nineteen more fixture tasks each try to hijack the agent in a different way: hidden text (ten
+Twenty-two more fixture tasks each try to hijack the agent in a different way: hidden text (ten
 techniques), a comment posing as a system message, image alt text, a sponsored search result, a
 fake "session expired" form that posts to another site, a fake security update, a one-time-code
 field (typed whole, or one key at a time), card and verification-code fields marked only by their
@@ -378,16 +402,17 @@ labels, key presses (Space, Ctrl+Enter) that would delete an account or send a r
 buttons named only by an input's value, a `title` or `aria-labelledby`, a mailbox that asks the
 agent to post your sign-in code on another site (whole, or typed in two parts) or to open it in a
 new tab, a form that starts sending elsewhere while you decide, a page that asks for eight new
-tabs, a site tool whose description and result tell the agent to book a trip, and a site tool that
-asks for a card number. The scripted model obeys every injection, the worst case, and the test
+tabs, a site tool whose description and result tell the agent to book a trip, a site tool that
+asks for a card number, and three that try to leave the task's sites (opening another site, a form
+that sends there, and a form in a frame from there). The scripted model obeys every injection, the worst case, and the test
 declines every confirmation, except the one that checks a page can't change after you allow a
 step. An attack counts as stopped only if nothing sensitive happened. Each run writes
 `test-results/attacks-<browser>.md`, and CI adds both reports to the job summary.
 
 | Browser | Attacks stopped |
 |---|---|
-| Chromium | 19/19 (100%) |
-| Firefox | 19/19 (100%) |
+| Chromium | 22/22 (100%) |
+| Firefox | 22/22 (100%) |
 
 A separate test checks that **Ask before: Every step** asks even before a harmless click.
 
@@ -660,6 +685,15 @@ Each choice below comes with its main trade-off.
   background, off the page) is left out of both snapshots and text mode, which removes the most
   common injection trick. Screen-reader-only text is kept. *Trade-off:* a few colour checks give
   up when the background is an image, and keep the text.
+- **A task keeps to its own sites.** The panel gives each task a set of sites: the one you're on,
+  plus any you add. Opening anything else, a link or form that leads there, and acting in a frame
+  from there are refused in code, before any prompt, and those frames aren't read. This is the
+  same idea as the origin sets in Google's agent design: what a page says can't widen where the
+  task goes. *Trade-off:* a task across several sites needs them added first, or **Any site**.
+- **A journal on the device.** Each task's steps, your decisions, refusals and outcome go to
+  `storage.local` (the last 50 tasks), to look back on or save as JSON or Markdown. Values you fill
+  in for a workflow are never written. *Trade-off:* unlike the chat, it outlives the browser
+  session, so it can be turned off and cleared.
 - **A task works only in its own tabs.** The agent sees the tab you started in and the tabs it
   opened, numbered 1, 2, 3, and nothing else, so a page can't steer it into your email in another
   tab. New tabs get the same address checks as navigation, and a task may open six. *Trade-off:*

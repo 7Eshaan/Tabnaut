@@ -1,6 +1,7 @@
 <script lang="ts">
 import type { ResultTable } from '@/agent/tools';
 import { exportName, toCsv, toMarkdown, toTsv } from '@/chat/export';
+import { saveTextFile } from '@/ui/download';
 import Icon from '@/ui/Icon.svelte';
 
 /**
@@ -21,14 +22,7 @@ async function copy() {
 function save(kind: 'csv' | 'md') {
   const text = kind === 'csv' ? toCsv(table) : toMarkdown(table);
   const type = kind === 'csv' ? 'text/csv' : 'text/markdown';
-  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = exportName(task, kind);
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  saveTextFile(text, type, exportName(task, kind));
 }
 </script>
 

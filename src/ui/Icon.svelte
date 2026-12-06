@@ -36,6 +36,7 @@ export type IconName =
   | 'arrow-left'
   | 'scroll'
   | 'clock'
+  | 'history'
   | 'tool'
   | 'chevron';
 </script>
@@ -194,6 +195,10 @@ let { name, size = 18 }: { name: IconName; size?: number } = $props();
     <path d="M8 17l4 4 4-4" />
   {:else if name === 'clock'}
     <circle cx="12" cy="12" r="9" />
+    <path d="M12 7v5l3 2" />
+  {:else if name === 'history'}
+    <path d="M3 12a9 9 0 1 0 2.6-6.4L3 8" />
+    <path d="M3 3v5h5" />
     <path d="M12 7v5l3 2" />
   {:else if name === 'tool'}
     <path

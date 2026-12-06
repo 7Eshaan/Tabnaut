@@ -73,6 +73,8 @@ export interface FrameNode {
   frameId?: number;
   /** Present when the frame was readable from its parent (same origin). */
   children?: SnapNode[];
+  /** Left unread because it's from a site outside the task's sites (set by the panel). */
+  outside?: boolean;
 }
 
 export type SnapNode = ControlNode | GroupNode | HeadingNode | TextNode | FrameNode;

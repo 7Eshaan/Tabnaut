@@ -124,7 +124,8 @@ export function formatSnapshot(
             walk(node.children, depth + 1, index);
           } else {
             const rank = rankOf({ inViewport: false, y: node.rect.y, isText: true }, height);
-            add(`${prefix}${label}: not readable`, depth, parent, rank);
+            const why = node.outside ? "not read: not one of this task's sites" : 'not readable';
+            add(`${prefix}${label}: ${why}`, depth, parent, rank);
           }
           break;
         }

@@ -106,6 +106,18 @@ export interface ReadText {
   cut: boolean;
 }
 
+/** Labels the frames left unread because their site is outside the task's sites. */
+function markOutside(nodes: SnapNode[], keep: (url: string) => boolean): void {
+  for (const node of nodes) {
+    if (node.kind === 'frame') {
+      if (node.children) markOutside(node.children, keep);
+      else if (!keep(node.url)) node.outside = true;
+    } else if (node.kind === 'group' || (node.kind === 'control' && node.children)) {
+      markOutside(node.children ?? [], keep);
+    }
+  }
+}
+
 /** Every control in a page, including those in frames and nested controls. */
 export function* controlsOf(nodes: readonly SnapNode[]): Generator<ControlNode> {
   for (const node of nodes) {
@@ -251,7 +263,12 @@ export class PageReader {
    * A snapshot of the tab's controls and text, formatted to fit `budget`
    * tokens, with the top document's tool forms (in the same call).
    */
-  async snapshot(tabId: number, budget?: number, options: SnapshotOptions = {}): Promise<PageRead> {
+  async snapshot(
+    tabId: number,
+    budget?: number,
+    options: SnapshotOptions = {},
+    keepFrame?: (url: string) => boolean,
+  ): Promise<PageRead> {
     const results = await this.call<SnapshotReply>(tabId, 'all', {
       op: 'snapshot',
       options,
@@ -262,6 +279,8 @@ export class PageReader {
     for (const { frameId, reply } of results) {
       const snapshot = reply.stale ? null : reply.value.snapshot;
       if (!snapshot) continue;
+      // A frame from a site the task may not use isn't read at all (the top frame was checked).
+      if (frameId !== 0 && keepFrame && !keepFrame(snapshot.url)) continue;
       frames.push({ frameId, snapshot });
       if (frameId === 0 && !reply.stale) {
         top = { documentKey: snapshot.documentKey, toolForms: reply.value.toolForms ?? [] };
@@ -271,6 +290,7 @@ export class PageReader {
       throw new PageReadError('no-access', 'Tabnaut couldn’t read the top of this page.');
     }
     const page = mergeFrames(frames, this.#idsFor(tabId));
+    if (keepFrame) markOutside(page.nodes, keepFrame);
     return { page, formatted: formatSnapshot(page, budget), top };
   }
 

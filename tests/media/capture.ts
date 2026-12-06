@@ -255,12 +255,25 @@ test('demo: comparing three stores in three tabs', async ({
     writeFileSync(join(frames, `${name}-r.png`), await panel.screenshot());
   };
 
+  // The task's sites: the shop it starts on, plus the other two, added as the user would.
+  for (const name of ['cross', 'third'] as const) {
+    await panel.getByTestId('add-site').click();
+    await panel.getByTestId('task-site-input').fill(NAMES[name]);
+    await panel.getByTestId('task-site-input').press('Enter');
+  }
+  await expect(panel.getByTestId('task-site')).toHaveCount(3);
+  // Move the pointer off the chips, so nothing shows as hovered.
+  await panel.mouse.move(0, 0);
   // A still moment before the task, the task at a pace a person can follow, then the result.
   for (let i = 0; i < 6; i++) await grab();
   await send(panel, compare.prompt);
   llm.pace.delayMs = 1500;
   const reply = panel.getByTestId('message').last();
-  while ((await reply.getAttribute('data-status')) === 'streaming') {
+  // The reply comes a moment after the user's message, which reads "done" too.
+  const running = async () =>
+    !(await reply.getAttribute('class'))?.includes('assistant') ||
+    (await reply.getAttribute('data-status')) === 'streaming';
+  while (await running()) {
     const started = Date.now();
     await grab();
     await new Promise((resolve) =>

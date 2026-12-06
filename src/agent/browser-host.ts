@@ -29,6 +29,15 @@ import {
 } from '@/safety/policy';
 import { addressData, type Provenance } from '@/safety/provenance';
 import {
+  allows,
+  outsidePage,
+  refuseAction,
+  refuseAddress,
+  refuseBack,
+  type SiteSet,
+  siteOf,
+} from '@/safety/task-sites';
+import {
   argumentLines,
   argumentText,
   checkArguments,
@@ -69,6 +78,11 @@ export interface BrowserHostOptions {
   confirm(request: ConfirmRequest): Promise<boolean>;
   /** The user's approval setting, read when each step is checked. */
   approval(): ApprovalMode;
+  /**
+   * The sites this task may use, read at each check (the user can add sites
+   * while it runs). Without it, any site the user allows.
+   */
+  sites?(): SiteSet;
   /** Where text came from during this task (user messages are added by the caller). */
   provenance: Provenance;
 }
@@ -202,6 +216,8 @@ export class BrowserHost implements AgentHost {
   readonly #declined = new Set<string>();
   /** Sites the user wouldn't let Tabnaut use in this task (see siteKey). */
   readonly #refused = new Set<string>();
+  /** Sites the task has worked on (see `siteOf`), saved with a workflow. */
+  readonly #visited = new Set<string>();
   #group: number | null = null;
   /** Said once, in the next tab tool's result: the current tab was closed and the task moved. */
   #notice = '';
@@ -221,6 +237,21 @@ export class BrowserHost implements AgentHost {
   /** Every tab this task uses (for the checkpoint). */
   get tabs(): TaskTabsState {
     return this.#tabs.state;
+  }
+
+  /** The sites the task has worked on, in the order it reached them. */
+  get visitedSites(): string[] {
+    return [...this.#visited];
+  }
+
+  #sites(): SiteSet {
+    return this.#o.sites?.() ?? 'any';
+  }
+
+  /** Which frames a page read keeps: all of them, or those on the task's sites. */
+  #keepFrame(): ((url: string) => boolean) | undefined {
+    const sites = this.#sites();
+    return sites === 'any' ? undefined : (url) => allows(sites, url);
   }
 
   /** The address of the tab the task is working in now. */
@@ -289,6 +320,9 @@ export class BrowserHost implements AgentHost {
       throw new HostError(`Tabnaut can't use this page: ${access.reason} Open a regular web page.`);
     }
     if (access.state === 'no-tab') throw new HostError('There is no page open in the tab.');
+    // A redirect, or a link the page followed by itself, can land outside the task's sites.
+    const outside = outsidePage(access.url, this.#sites());
+    if (outside) throw new HostError(outside);
     // Also when the site is allowed: it may be another name for a site the user refused.
     if (this.#refused.has(siteKey(access.url))) {
       throw new HostError(this.#refusedText(access.host));
@@ -302,6 +336,8 @@ export class BrowserHost implements AgentHost {
         );
       }
     }
+    const site = siteOf(access.url);
+    if (site) this.#visited.add(site);
     await this.#o.actor.working(tabId, control.state === 'running' ? 'working' : 'paused');
   }
 
@@ -354,7 +390,7 @@ export class BrowserHost implements AgentHost {
    * listing for the same document is used again.
    */
   async #page(before = '', { fresh = true } = {}): Promise<{ text: string; url: string }> {
-    const read = await this.#o.reader.snapshot(this.tabId);
+    const read = await this.#o.reader.snapshot(this.tabId, undefined, {}, this.#keepFrame());
     this.#remember(read.formatted.text);
     const tools = formatSiteTools((await this.#siteTools({ top: read.top, fresh })).tools);
     const text = [before, read.formatted.text, tools].filter(Boolean).join('\n\n');
@@ -377,9 +413,12 @@ export class BrowserHost implements AgentHost {
 
   async extract(query: string): Promise<HostResult> {
     await this.#ensureAccess();
-    const read = await this.#o.reader.snapshot(this.tabId, Number.POSITIVE_INFINITY, {
-      maxNodes: EXTRACT_MAX_NODES,
-    });
+    const read = await this.#o.reader.snapshot(
+      this.tabId,
+      Number.POSITIVE_INFINITY,
+      { maxNodes: EXTRACT_MAX_NODES },
+      this.#keepFrame(),
+    );
     this.#remember(read.formatted.text);
     this.#saw(read.page.url, read.formatted.text);
     const { lines, total } = matchingLines(read.formatted.text, query);
@@ -477,6 +516,9 @@ export class BrowserHost implements AgentHost {
         },
       };
     }
+    // A frame, form or link outside the task's sites: refused before anything is asked.
+    const outside = refuseAction(facts, this.#sites());
+    if (outside) return { refused: { ok: false, changed: false, text: outside } };
     let verdict = assessAction(action, facts, { approval: this.#o.approval() });
     const data = this.#dataCheck(action, facts);
     if (data) verdict = stricter(verdict, data);
@@ -743,6 +785,9 @@ export class BrowserHost implements AgentHost {
     let verdict = assessNavigate(url, { approval: this.#o.approval() });
     if (verdict.decision === 'block') return { ok: false, text: `Refused: ${verdict.reason}` };
     const parsed = new URL(url);
+    // Outside the task's sites: refused before anything is asked.
+    const outside = refuseAddress(parsed.href, this.#sites());
+    if (outside) return { ok: false, changed: false, text: outside };
     // Data from one site carried to another in the address (a common way to leak it).
     const data = this.#o.provenance.check(addressData(parsed.href), parsed.origin);
     if (data) verdict = stricter(verdict, data);
@@ -782,6 +827,13 @@ export class BrowserHost implements AgentHost {
       if (gate) return gate;
     }
     const moved = await this.#o.control.race(this.#o.actor.back(this.tabId));
+    // The page before may be on a site outside the task's: go forward again, unread.
+    const landed = (await browser.tabs.get(this.tabId).catch(() => undefined))?.url ?? '';
+    const outside = moved ? refuseBack(landed, this.#sites()) : null;
+    if (outside) {
+      await this.#o.control.race(this.#o.actor.forward(this.tabId));
+      return { ok: false, changed: false, text: outside };
+    }
     await this.#ensureAccess();
     const page = await this.#page();
     const message = moved ? 'Went back.' : 'There is no earlier page in this tab.';
@@ -987,9 +1039,12 @@ export class BrowserHost implements AgentHost {
     let met = false;
     while (Date.now() - start < limit) {
       try {
-        const read = await reader.snapshot(tabId, Number.POSITIVE_INFINITY, {
-          maxNodes: EXTRACT_MAX_NODES,
-        });
+        const read = await reader.snapshot(
+          tabId,
+          Number.POSITIVE_INFINITY,
+          { maxNodes: EXTRACT_MAX_NODES },
+          this.#keepFrame(),
+        );
         const present = read.formatted.text.toLowerCase().includes(wanted);
         if (present !== Boolean(gone)) {
           met = true;

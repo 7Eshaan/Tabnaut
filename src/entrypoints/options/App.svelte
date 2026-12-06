@@ -181,6 +181,15 @@ async function setTrustedInput(event: Event) {
   agentStatus = 'Saved';
 }
 
+async function setJournal(event: Event) {
+  const enabled = (event.currentTarget as HTMLInputElement).checked;
+  const settings = await loadSettings();
+  settings.agent.journal = enabled;
+  await saveSettings(settings);
+  draft.agent.journal = enabled;
+  agentStatus = 'Saved';
+}
+
 async function setApproval(event: Event) {
   const value = (event.currentTarget as HTMLInputElement).value === 'every' ? 'every' : 'risky';
   const settings = await loadSettings();
@@ -484,6 +493,21 @@ async function testConnection() {
         </label>
         <p class="muted small">Tabnaut waits for your OK before each click, keystroke and page.</p>
       </fieldset>
+      <label class="toggle">
+        <input
+          type="checkbox"
+          checked={draft.agent.journal}
+          aria-describedby="journal-hint"
+          onchange={setJournal}
+          data-testid="keep-journal"
+        >
+        Keep a journal of tasks
+      </label>
+      <p class="muted small" id="journal-hint">
+        The last 50 tasks: their steps, what you allowed or declined, what Tabnaut refused, and how
+        they ended. Kept on this device only, and never sent anywhere. Open it with the journal
+        button in the panel, where you can save or clear it.
+      </p>
       {#if canUseTrustedInput}
         <label class="toggle">
           <input type="checkbox" checked={draft.agent.trustedInput} onchange={setTrustedInput}>
@@ -515,11 +539,12 @@ async function testConnection() {
       </label>
       <p class="muted small" id="all-sites-hint" data-testid="all-sites-hint">
         {#if allSites}
-          Tasks can use any site without asking first. Risky steps still ask, information passed
-          from one site to another is still checked, and browser and store pages stay off limits.
+          Tabnaut can read any site without asking first. Each task still keeps to the sites it was
+          given in the panel, risky steps still ask, information passed from one site to another is
+          still checked, and browser and store pages stay off limits.
         {:else}
-          Tabnaut asks the first time a task needs each site. Turn this on to let tasks use any site
-          without asking; risky steps still ask.
+          Tabnaut asks the first time a task needs each site. Turn this on to skip that question;
+          each task still keeps to its own sites, and risky steps still ask.
         {/if}
       </p>
     </section>

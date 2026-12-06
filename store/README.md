@@ -27,12 +27,16 @@ The pictures are in [`media/`](../media) (`pnpm media` records them again).
 > • Every step shows in the panel and on the page. Pause, take over or stop at any time.
 > • Tabnaut works only on sites you allow, one at a time, or on all sites if you switch that on.
 >   Nothing is granted at install.
+> • Each task keeps to the sites you give it, starting with the one you're on. A page can't send
+>   it anywhere else: other sites are refused without asking.
 > • It asks before submitting forms, buying, sending messages, deleting things or changing
 >   accounts, and it never types passwords, card numbers or one-time codes. Steps that are hard
 >   to undo are marked in red, with the element outlined on the page, and lead with "Don’t
 >   allow".
 > • Text hidden in pages and instructions planted by websites are treated as data, not commands,
 >   and tested on every release.
+> • A journal on your device records each task: its steps, what you allowed, what was refused and
+>   how it ended. Save it as a file or clear it; it's never sent anywhere.
 >
 > Save a task that went well as a workflow and run it again with one click. If the page hasn't
 > changed, it runs without calling the model; if it has, the model picks up from the step that
@@ -79,7 +83,7 @@ a scripted demo model, so they're repeatable.
 | Permission | Justification |
 |---|---|
 | `sidePanel` | Tabnaut's interface is a side panel next to the page the user is working on. |
-| `storage` | Saves the user's settings, model API key and saved workflows on the device, and the current conversation in session storage. |
+| `storage` | Saves the user's settings, model API key, saved workflows and journal of tasks on the device, and the current conversation in session storage. |
 | `tabs` | Reads the current tab's address and title to offer "Allow on this site", to tell the model which page the request is about, and to list and switch between the tabs a task uses. |
 | `tabGroups` | Puts the tabs a task opens into one tab group named "Tabnaut", so the user can see and close them together. |
 | `scripting` | Injects Tabnaut's bundled page reader into a page the user has allowed, to read it and perform the step the user asked for, and calls the tools that page offers to agents through the WebMCP standard. |

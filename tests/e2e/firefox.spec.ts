@@ -338,6 +338,35 @@ async function setMockModel(
   );
 }
 
+/** Sets the sites a task may use, as the user would (see the Chromium harness). */
+async function setTaskSites(
+  driver: WebDriver,
+  sites: AgentTask['sites'],
+  vars: Record<string, string>,
+): Promise<void> {
+  if (!sites) return;
+  if (sites === 'any') {
+    await driver.findElement(By.css('[data-testid="any-site"]')).click();
+    await waitForAttribute(driver, '[data-testid="task-sites"]', 'data-any', 'true');
+    return;
+  }
+  for (const entry of sites) {
+    const address = entry.replace(/\{\{(\w+)\}\}/g, (_, key: string) => vars[key] ?? '');
+    const port = new URL(address).port;
+    await driver.findElement(By.css('[data-testid="add-site"]')).click();
+    const field = await driver.wait(
+      until.elementLocated(By.css('[data-testid="task-site-input"]')),
+      5_000,
+    );
+    await field.sendKeys(address, Key.ENTER);
+    await driver.wait(async () => {
+      const chips = await driver.findElements(By.css('[data-testid="task-site"]'));
+      const texts = await Promise.all(chips.map((chip) => chip.getText()));
+      return texts.some((text) => text.includes(`:${port}`));
+    }, 5_000);
+  }
+}
+
 async function sendTask(driver: WebDriver, text: string) {
   const composer = await driver.wait(
     until.elementLocated(By.css('textarea[aria-label="Message to Tabnaut"]:enabled')),
@@ -447,6 +476,7 @@ async function runTask(
   let error: string | undefined;
   let confirms: string[] = [];
   try {
+    await setTaskSites(driver, task.sites, llm.vars);
     await sendTask(driver, task.prompt);
     confirms = await finishTask(driver, task);
     const { check } = task;
@@ -591,6 +621,33 @@ test('agent controls: stop ends a task at once and clears the page', async ({
   await driver.wait(async () => (await lastReplyStatus(driver)) === 'stopped', 3000);
   await driver.wait(async () => (await overlayCount(driver, pageHandle)) === 0, 3000);
   expect(await driver.findElements(By.css('[data-testid="run-controls"]'))).toHaveLength(0);
+});
+
+test('run journal: a finished task is kept with what the user allowed, and clears', async ({
+  driver,
+  llm,
+  site,
+}) => {
+  const signup = AGENT_TASKS.find((task) => task.name === 'react-signup') as AgentTask;
+  await setMockModel(driver, llm);
+  await openPanelFor(driver, site.url('react-form.html'), true);
+  await sendTask(driver, signup.prompt);
+  await finishTask(driver, { confirm: 'allow' });
+  await driver.findElement(By.css('button[aria-label="Journal"]')).click();
+  await waitForText(driver, '[data-testid="journal-run"]', /Sign me up as Ada[\s\S]*Done/);
+  await driver.findElement(By.css('[data-testid="journal-run"] summary')).click();
+  await waitForText(
+    driver,
+    '[data-testid="journal-record"]',
+    /You allowed:[^\n]*Click button "Create account"/,
+  );
+  const keys = (await driver.executeAsyncScript(
+    'const [done] = arguments; browser.storage.local.get(null).then((all) => done(Object.keys(all).filter((key) => key.startsWith("journal:"))));',
+  )) as string[];
+  expect(keys).toHaveLength(2);
+  await driver.findElement(By.css('[data-testid="clear-journal"]')).click();
+  await driver.findElement(By.xpath('//button[normalize-space()="Clear"]')).click();
+  await waitForText(driver, '[data-testid="journal-empty"]', /No tasks yet/);
 });
 
 test('saved workflows: a finished task is saved and runs again without the model', async ({

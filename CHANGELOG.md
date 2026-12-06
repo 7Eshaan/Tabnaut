@@ -8,6 +8,16 @@ All notable changes to Tabnaut. The format follows
 
 ### Added
 
+- **Sites for each task.** Above the message box, "Tasks can use" shows the sites a task may use:
+  the current site, plus any you add. Anything else is refused without asking: opening another
+  site, a link or form that leads to one, and frames from one, which aren't read. Add a site while
+  a task runs if it needs one, or choose **Any site** to let tasks use every site you've allowed.
+  Saved workflows keep their sites, and a resumed task keeps its own.
+- **Journal.** The history button in the panel's header lists the last 50 tasks: each step and
+  what came of it, what you allowed or declined, what Tabnaut refused, and how the task ended.
+  Save one task or all of them as JSON or Markdown, or clear the journal. It's kept on this
+  device only; values you fill in for a saved workflow are never kept. Turn it off in Settings
+  (*Keep a journal of tasks*).
 - **Retry from step N** and **Continue**: a task that stops with an error (a rate limit, a dropped
   connection), at the step limit, going in circles or with no answer keeps its steps. Retry or
   continue from where it stopped, or type a message to carry on.
@@ -59,6 +69,9 @@ All notable changes to Tabnaut. The format follows
 
 ### Security
 
+- Each task keeps to its own sites, so a page that tells the agent to open another site, send a
+  form there or act in a frame from there is refused in code, with nothing for you to click
+  through. Tasks on any site work as before.
 - A resumed task still knows which site each piece of text came from, and so does a follow-up
   task in the same chat: a code from an earlier answer asks before it goes to another site.
 

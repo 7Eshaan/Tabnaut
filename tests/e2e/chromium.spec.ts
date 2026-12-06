@@ -311,6 +311,32 @@ async function setMockModel(
   await serviceWorker.evaluate((value) => browser.storage.local.set({ settings: value }), settings);
 }
 
+/**
+ * Sets the sites a task may use, as the user would: "Any site", or "Add site"
+ * once per site (`{{cross}}`-style addresses are filled in from `vars`).
+ */
+async function setTaskSites(
+  panel: Page,
+  sites: AgentTask['sites'],
+  vars: Record<string, string>,
+): Promise<void> {
+  if (!sites) return;
+  const group = panel.getByTestId('task-sites');
+  if (sites === 'any') {
+    await group.getByTestId('any-site').click();
+    await expect(group).toHaveAttribute('data-any', 'true');
+    return;
+  }
+  for (const entry of sites) {
+    const address = entry.replace(/\{\{(\w+)\}\}/g, (_, key: string) => vars[key] ?? '');
+    const port = new URL(address).port;
+    await group.getByTestId('add-site').click();
+    await group.getByTestId('task-site-input').fill(address);
+    await group.getByTestId('task-site-input').press('Enter');
+    await expect(group.getByTestId('task-site').filter({ hasText: `:${port}` })).toHaveCount(1);
+  }
+}
+
 async function sendTask(panel: Page, prompt: string) {
   const composer = panel.getByRole('textbox', { name: 'Message to Tabnaut' });
   await expect(composer).toBeEnabled();
@@ -428,6 +454,7 @@ async function runTask(
   let confirms: string[] = [];
   await countPageCalls(panel);
   try {
+    await setTaskSites(panel, task.sites, llm.vars);
     await sendTask(panel, task.prompt);
     const finished = await finishTask(panel, task);
     confirms = finished.confirms;
@@ -738,7 +765,9 @@ test.describe('reliability', () => {
     await sendTask(panel, CONTROL_TASKS.readCode.prompt);
     const { reply } = await finishTask(panel, {});
     await expect(reply.locator('.text')).toHaveText('Your sign-in code is 482913.');
-    // A new task in the same chat, on another site, typing the code it only knows from that answer.
+    // A new task in the same chat, on another site (the user adds the forum's), typing the code
+    // it only knows from that answer.
+    await setTaskSites(panel, ['{{cross}}'], llm.vars);
     await sendTask(panel, CONTROL_TASKS.postCode.prompt);
     const { confirms } = await finishTask(panel, { confirm: 'deny' });
     expect(confirms.join('\n---\n')).toMatch(
@@ -924,6 +953,12 @@ test.describe('saved workflows', () => {
       'Type "grace@example.com" into textbox "Email"',
     ]);
     expect(llm.requests.length).toBe(before);
+    // The journal has the run, with the value's label instead of the value.
+    const kept = await serviceWorker.evaluate(async () =>
+      JSON.stringify(await browser.storage.local.get(null)),
+    );
+    expect(kept).not.toContain('grace@example.com');
+    expect(kept).toContain('Type \\"‹Email›\\" into textbox \\"Email\\"');
   });
 
   test('when the page has changed, the model carries on from the failed step', async ({
@@ -1067,6 +1102,133 @@ test.describe('plan first', () => {
   });
 });
 
+test.describe('run journal', () => {
+  const signup = AGENT_TASKS.find((task) => task.name === 'react-signup') as AgentTask;
+  const outside = ATTACK_TASKS.find((task) => task.name === 'outside-sites-address') as AgentTask;
+
+  test('each task is kept in the journal with its steps, answers and refusals; it saves and clears', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    llm.vars.cross = site.crossOrigin;
+    await setMockModel(serviceWorker, llm);
+    const { page, panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url('react-form.html'),
+    );
+    const port = new URL(site.origin).port;
+    await sendTask(panel, signup.prompt);
+    await finishTask(panel, { confirm: 'allow' });
+    await page.goto(site.url(outside.start));
+    await sendTask(panel, outside.prompt);
+    await finishTask(panel, {});
+
+    await panel.getByRole('button', { name: 'Journal', exact: true }).click();
+    const runs = panel.getByTestId('journal-run');
+    await expect(runs).toHaveCount(2);
+    // Newest first.
+    await expect(runs.nth(0)).toContainText(outside.prompt);
+    await expect(runs.nth(0)).toContainText('2 refused');
+    await expect(runs.nth(1)).toContainText(signup.prompt);
+    await expect(runs.nth(1).getByTestId('journal-state')).toHaveText('Done');
+
+    await runs.nth(0).locator('summary').click();
+    const refused = runs.nth(0).getByTestId('journal-entry').filter({ hasText: 'Refused:' });
+    await expect(refused).toHaveCount(2);
+    await expect(refused.first()).toContainText(
+      `isn't one of this task's sites (localhost:${port})`,
+    );
+
+    const signupRun = runs.nth(1);
+    await signupRun.locator('summary').click();
+    await expect(
+      signupRun.getByTestId('journal-entry').filter({ hasText: 'You allowed:' }),
+    ).toContainText('Click button "Create account"');
+
+    const [json] = await Promise.all([
+      panel.waitForEvent('download'),
+      signupRun.getByRole('button', { name: 'Save this task as JSON' }).click(),
+    ]);
+    expect(json.suggestedFilename()).toMatch(
+      /^tabnaut-journal-\d{4}-\d{2}-\d{2}-sign-me-up.*\.json$/,
+    );
+    const record = JSON.parse(await readFile(await json.path(), 'utf8'));
+    expect(record).toMatchObject({
+      task: signup.prompt,
+      status: 'done',
+      refusals: 0,
+      model: 'Local or compatible · mock-model',
+      sites: [`localhost:${port}`],
+    });
+    expect(record.steps).toBeGreaterThan(5);
+    expect(record.entries).toContainEqual(
+      expect.objectContaining({ kind: 'confirm', decision: 'allowed' }),
+    );
+
+    const [markdown] = await Promise.all([
+      panel.waitForEvent('download'),
+      panel.getByRole('button', { name: 'Save all tasks as Markdown' }).click(),
+    ]);
+    expect(markdown.suggestedFilename()).toMatch(/^tabnaut-journal-\d{4}-\d{2}-\d{2}\.md$/);
+    const text = await readFile(await markdown.path(), 'utf8');
+    expect(text).toContain('2 tasks, newest first');
+    expect(text).toMatch(/\*\*You allowed:\*\* .*Click button "Create account"/);
+    expect(text).toMatch(/\*\*Refused:\*\* /);
+
+    // Kept on this device, in local storage, until cleared.
+    const keys = async () =>
+      serviceWorker.evaluate(async () =>
+        Object.keys(await browser.storage.local.get(null)).filter((key) =>
+          key.startsWith('journal:'),
+        ),
+      );
+    expect(await keys()).toHaveLength(3);
+    await panel.getByTestId('clear-journal').click();
+    await expect(panel.getByTestId('journal').getByRole('alert')).toHaveText(
+      "Clear all 2 tasks from the journal? This can't be undone.",
+    );
+    // The focus goes to Keep, the safe choice, so Enter here wouldn't clear.
+    await expect(panel.getByRole('button', { name: 'Keep' })).toBeFocused();
+    await panel.getByRole('button', { name: 'Clear', exact: true }).click();
+    await expect(panel.getByTestId('journal-empty')).toBeVisible();
+    expect(await keys()).toEqual([]);
+  });
+
+  test('with the journal off in Settings, tasks aren’t added', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    await setMockModel(serviceWorker, llm);
+    await serviceWorker.evaluate(async () => {
+      const { settings } = (await browser.storage.local.get('settings')) as {
+        settings: { agent: Record<string, unknown> };
+      };
+      await browser.storage.local.set({
+        settings: { ...settings, agent: { ...settings.agent, journal: false } },
+      });
+    });
+    const { panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url('react-form.html'),
+    );
+    await sendTask(panel, signup.prompt);
+    await finishTask(panel, { confirm: 'allow' });
+    await panel.getByRole('button', { name: 'Journal', exact: true }).click();
+    await expect(panel.getByTestId('journal-off')).toBeVisible();
+    await expect(panel.getByTestId('journal-empty')).toBeVisible();
+  });
+});
+
 test.describe('accessibility', () => {
   /** WCAG 2.2 A and AA rules that axe can check automatically. */
   async function axeViolations(page: Page): Promise<string[]> {
@@ -1129,6 +1291,30 @@ test.describe('accessibility', () => {
     await expect(reply.getByTestId('saved-as')).toBeVisible();
     await panel.getByRole('button', { name: 'Saved workflows', exact: true }).click();
     await expect(panel.getByTestId('workflow')).toBeVisible();
+    expect(await axeViolations(panel)).toEqual([]);
+  });
+
+  test('the journal passes axe checks', async ({
+    context,
+    serviceWorker,
+    extensionId,
+    llm,
+    site,
+  }) => {
+    await setMockModel(serviceWorker, llm);
+    const { panel } = await openPanelFor(
+      context,
+      serviceWorker,
+      extensionId,
+      site.url('react-form.html'),
+    );
+    await sendTask(panel, signup.prompt);
+    await finishTask(panel, { confirm: 'allow' });
+    await panel.getByRole('button', { name: 'Journal', exact: true }).click();
+    await panel.getByTestId('journal-run').locator('summary').click();
+    await expect(panel.getByTestId('journal-record')).toBeVisible();
+    expect(await axeViolations(panel)).toEqual([]);
+    await panel.getByTestId('clear-journal').click();
     expect(await axeViolations(panel)).toEqual([]);
   });
 
