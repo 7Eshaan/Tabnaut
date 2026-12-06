@@ -32,11 +32,11 @@ import { addUsage, formatUsage, NO_USAGE, pricingFor } from '@/llm/pricing';
 import type { PageActor } from '@/page/act-page';
 import type { PageReader } from '@/page/read-page';
 import type { SiteTools } from '@/page/site-tools';
-import type { TrustedInput } from '@/page/trusted-input';
+import type { UploadFile } from '@/perception/types';
 import type { ConfirmRequest } from '@/safety/policy';
 import { Provenance } from '@/safety/provenance';
 import { type SiteSet, sitesNote } from '@/safety/task-sites';
-import { PROVIDERS, type ResolvedProvider, type Settings } from '@/shared/providers';
+import { PROVIDERS, type ResolvedProvider, type Settings, screenshotsOn } from '@/shared/providers';
 import type { FillInValues } from '@/workflows/fill-in';
 import { WorkflowRecorder } from '@/workflows/record';
 import { runWorkflow } from '@/workflows/replay';
@@ -46,7 +46,15 @@ import type { Workflow } from '@/workflows/types';
 export type RunPrompt =
   | { kind: 'access'; host: string; url: string; resolve: (granted: boolean) => void }
   | { kind: 'question'; question: string; resolve: (answer: string) => void }
-  | { kind: 'confirm'; request: ConfirmRequest; resolve: (allowed: boolean) => void };
+  | { kind: 'confirm'; request: ConfirmRequest; resolve: (allowed: boolean) => void }
+  | {
+      kind: 'file';
+      /** The step, as in the step log: `Upload a file to button "Upload photo"`. */
+      step: string;
+      site: string;
+      /** The files the user chose, or null when they chose none. */
+      resolve: (files: UploadFile[] | null) => void;
+    };
 
 /** What the panel shows about the running task. The panel passes a reactive object. */
 export interface RunView {
@@ -140,7 +148,6 @@ export interface RunPanel {
   reader: PageReader;
   actor: PageActor;
   siteTools: SiteTools;
-  trustedInput: TrustedInput | null;
   /** Adds the reply to the chat, and returns the copy to fill in (the panel's reactive one). */
   addReply(reply: ChatMessage): ChatMessage;
   /** Saves the chat. */
@@ -191,7 +198,7 @@ const ON_PLAN_CARD = ['done', 'propose_plan', 'plan_progress'];
 /** Runs one task, filling in its reply in the chat. Resolves once everything is put away. */
 export async function runTask(options: RunOptions, panel: RunPanel, view: RunView): Promise<void> {
   const { history, task, tabId, startUrl = '', resume, workflow, values = {} } = options;
-  const { provider, windowId, reader, trustedInput } = panel;
+  const { provider, windowId, reader } = panel;
   const settings = panel.settings();
   const modelLabel = `${PROVIDERS[provider.id].label} · ${provider.model}`;
   const reply: ChatMessage = {
@@ -338,6 +345,27 @@ export async function runTask(options: RunOptions, panel: RunPanel, view: RunVie
         };
       });
     },
+    chooseFile: ({ step, site }) => {
+      const id = waiting('note', `Waiting for you to choose a file: ${step}`);
+      return new Promise<UploadFile[] | null>((resolve) => {
+        view.prompt = {
+          kind: 'file',
+          step,
+          site,
+          resolve: (files) => {
+            const item = entry(id);
+            if (item) {
+              item.status = files?.length ? 'done' : 'error';
+              item.label = files?.length
+                ? `You chose ${files.map((file) => file.name).join(', ')}`
+                : 'You didn’t choose a file';
+            }
+            journal?.changed();
+            resolve(files);
+          },
+        };
+      });
+    },
     askUser: (question) => {
       const id = waiting('question', question);
       return new Promise<string>((resolve) => {
@@ -465,6 +493,7 @@ export async function runTask(options: RunOptions, panel: RunPanel, view: RunVie
       history,
       host,
       control: run,
+      vision: screenshotsOn(settings.agent.screenshots, provider),
       ...(resume
         ? { resume: { messages: resume.messages, steps: resume.steps, next: resume.next } }
         : {}),
@@ -608,7 +637,8 @@ export async function runTask(options: RunOptions, panel: RunPanel, view: RunVie
     }
     panel.ended(kept);
     await host.end();
-    for (const tab of host.tabs.tabs) await trustedInput?.release(tab.id);
+    // Detaches the debugger, which takes Chrome's "debugging this browser" bar away.
+    for (const tab of host.tabs.tabs) await panel.actor.release(tab.id);
     panel.persist();
   }
 }

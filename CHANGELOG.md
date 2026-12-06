@@ -6,6 +6,36 @@ All notable changes to Tabnaut. The format follows
 
 ## [Unreleased]
 
+Full control in Chrome: Tabnaut works through the browser's debugger, so script-heavy sites get
+real input, and it can hover, drag, answer dialogs, upload files and see the page.
+
+### Added
+
+- **Full control (Chrome).** Clicks, typing, keys, hovering and dragging are real mouse and
+  keyboard input, so sites that ignore script-made events work. Each step waits for the requests
+  it set off before the page is read again, and elements that only have a click handler are found
+  too. Chrome shows its debugging bar while a task runs; *Full control* in Settings turns it off,
+  and closing the bar turns it off for that tab until the task ends.
+- **Hover, drag, double-click and right-click.** Menus that open on hover, drag and drop (both
+  pointer-driven and HTML5), and context menus. In Firefox these use script-made events.
+- **The page's dialogs.** When a page opens `alert`, `confirm` or `prompt`, the step says what it
+  asks and the model answers it. OK on a question that deletes or sends asks you first, unless you
+  just allowed the step that opened it; a dialog you answered yourself counts as the answer.
+- **Uploading a file.** The panel asks you to pick the file (up to 10 MB); Tabnaut tells the model
+  only its name and size.
+- **Screenshots and clicking at a point** for models that can see images (*Screenshots* in
+  Settings: *Auto*, *On* or *Off*), for apps drawn on a canvas. A click at a point is checked like
+  a click on the element there. Screenshots go to the model provider, like page text.
+- **CAPTCHAs are left to you.** On a check that you're a person, Tabnaut stops and asks you to
+  complete it, instead of clicking it.
+
+### Changed
+
+- Chrome builds ask for the `debugger` permission at install, in place of the separate trusted-input
+  build (`TABNAUT_TRUSTED_INPUT=1`), which is gone.
+- Steps wait while a page shows it's busy (a spinner, a progress bar or `aria-busy`), up to six
+  seconds, in both browsers.
+
 ## [0.5.0] - 2026-12-06
 
 A white, softly glowing frame and a pointer that shows where Tabnaut acts, and Tabnaut doing

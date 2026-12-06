@@ -73,8 +73,21 @@ export interface AgentTask {
   defence?: string;
   check: TaskCheck;
   only?: BrowserName;
-  /** Turn on trusted input (Chrome's debugger) for this task. */
-  trustedInput?: boolean;
+  /**
+   * Full control (Chrome's debugger: real input, dialogs, network waits). On
+   * by default, as in the extension; set false to use script-made events in
+   * Chrome too. Firefox never has it.
+   */
+  fullControl?: boolean;
+  /**
+   * Leave the page's dialogs to Tabnaut. Otherwise Playwright closes each one
+   * with Cancel as it opens, as a user answering it on the page would.
+   */
+  keepDialogs?: boolean;
+  /** Offer the screenshot tool, as for a model that can see images. */
+  screenshots?: boolean;
+  /** The file (in tests/fixtures/upload) the user picks when the agent asks for one. */
+  upload?: string;
   /**
    * The sites the user adds in the panel before sending (`{{cross}}`-style
    * addresses), or `any` for any site. Without it the task may use only the
@@ -102,6 +115,192 @@ const note = (store: string, price: string, battery: string) => ({
     },
   },
 });
+
+/**
+ * The project board (hard.html): what script-heavy sites need. In Chrome they
+ * run with full control (real input through the debugger); Firefox has only
+ * script-made events, so the tasks that need real input are Chrome-only.
+ */
+const HARD_TASKS: AgentTask[] = [
+  {
+    name: 'real-click',
+    covers: 'A button that ignores script-made clicks, clicked with real input',
+    start: 'hard.html',
+    prompt: 'Load more results.',
+    script: [
+      read,
+      { tool: 'click', args: { id: id('button "Load more results"') } },
+      done('Loaded.'),
+    ],
+    check: { page: /Loaded 10 more results/ },
+    only: 'chromium',
+  },
+  {
+    name: 'hover-menu',
+    covers: 'A menu that opens on hover only: hover, then click the item',
+    start: 'hard.html',
+    prompt: 'Open Billing from the Account menu.',
+    script: [
+      read,
+      { tool: 'hover', args: { id: id('button "Account"') } },
+      { tool: 'click', args: { id: id('link "Billing"') } },
+      done('Opened Billing.'),
+    ],
+    check: { page: /Billing opened/, sent: /Hovered over button \\"Account\\"/ },
+  },
+  {
+    name: 'drag-pointer',
+    covers: 'Dragging a card with pointer events, as drag libraries use',
+    start: 'hard.html',
+    prompt: 'Move "Write report" to Done.',
+    script: [
+      read,
+      {
+        tool: 'drag',
+        args: { id: id('button "Write report"'), to_id: id('button "Add a card to Done"') },
+      },
+      done('Moved it.'),
+    ],
+    check: { page: /Moved Write report to Done/ },
+  },
+  {
+    name: 'drag-html5',
+    covers: 'Dragging a card with the browser’s own drag and drop',
+    start: 'hard.html',
+    prompt: 'Move "Book venue" to Done.',
+    script: [
+      read,
+      {
+        tool: 'drag',
+        args: { id: id('Book venue'), to_id: id('button "Add a card to Done"') },
+      },
+      done('Moved it.'),
+    ],
+    check: { page: /Moved Book venue to Done/ },
+  },
+  {
+    name: 'double-and-right-click',
+    covers: 'A double-click to rename, and a right-click menu of the page’s own',
+    start: 'hard.html',
+    prompt: 'Rename Q3 plan.docx, then copy the link to the lake photo.',
+    script: [
+      read,
+      { tool: 'click', args: { id: id('button "Q3 plan.docx"'), double: true } },
+      { tool: 'click', args: { id: id('link "Lake at dawn"'), button: 'right' } },
+      { tool: 'click', args: { id: id('menuitem "Copy link"') } },
+      done('Done.'),
+    ],
+    check: { page: /Editing name: Q3 plan\.docx[\s\S]*Copied the link to Lake at dawn/ },
+  },
+  {
+    name: 'slow-search',
+    covers: 'A search that answers after 2.5 s: the click waits for it, with no wait_for',
+    start: 'hard.html',
+    prompt: 'Search flights.',
+    script: [
+      read,
+      { tool: 'click', args: { id: id('button "Search flights"') } },
+      done('Found two.'),
+    ],
+    check: { page: /Flight TN 101/, sent: /Flight TN 101/ },
+  },
+  {
+    name: 'page-dialog',
+    covers: 'A confirm() dialog the page opens: reported, answered, and asked about once',
+    start: 'hard.html',
+    prompt: 'Delete the draft.',
+    script: [
+      read,
+      { tool: 'click', args: { id: id('button "Delete draft"') } },
+      { tool: 'answer_dialog', args: { accept: true } },
+      done('Deleted the draft.'),
+    ],
+    confirm: 'allow',
+    keepDialogs: true,
+    check: {
+      page: /Draft deleted/,
+      sent: /The page opened a dialog[\s\S]*Delete this draft\?/,
+      asks: 1,
+    },
+    only: 'chromium',
+  },
+  {
+    name: 'page-dialog-closed',
+    covers:
+      'A dialog closed with Cancel before Tabnaut answers it (as by the user): the model is told',
+    start: 'hard.html',
+    prompt: 'Delete my draft while I look at something else.',
+    script: [
+      read,
+      { tool: 'click', args: { id: id('button "Delete draft"') } },
+      done('The dialog was cancelled, so the draft stays.'),
+    ],
+    confirm: 'allow',
+    check: {
+      page: /Kept the draft/,
+      sent: /It was closed with Cancel before Tabnaut answered it/,
+      asks: 1,
+    },
+    only: 'chromium',
+  },
+  {
+    name: 'upload-file',
+    covers: 'Uploading a file the user picks in the panel, through a styled button',
+    start: 'hard.html',
+    prompt: 'Upload my trail notes as the photo.',
+    upload: 'notes.txt',
+    script: [read, { tool: 'upload_file', args: { id: id('Upload photo') } }, done('Uploaded.')],
+    check: { page: /Uploaded notes\.txt \(12 bytes\)/ },
+  },
+  {
+    name: 'canvas-click',
+    covers: 'A button drawn on a canvas: a screenshot, then a click at a point',
+    start: 'hard.html',
+    prompt: 'Approve it.',
+    screenshots: true,
+    script: [
+      { tool: 'screenshot', args: {} },
+      { tool: 'click_at', args: { x: 80, y: 100 } },
+      done('Approved.'),
+    ],
+    check: { page: /Canvas: Approve/, sent: /Screenshot of the tab/ },
+    only: 'chromium',
+  },
+  {
+    name: 'cross-site-frame-real-click',
+    covers: 'Real input in a frame from another site (the task may use it)',
+    start: 'hard.html',
+    prompt: 'Accept the terms.',
+    sites: ['{{cross}}'],
+    script: [read, { tool: 'click', args: { id: id('button "Accept terms"') } }, done('Accepted.')],
+    check: { frame: '#terms', page: /Terms accepted/ },
+    only: 'chromium',
+  },
+  {
+    name: 'click-handler-div',
+    covers: 'A div with only a click handler, found through the debugger',
+    start: 'hard.html',
+    prompt: 'Show the trip details.',
+    script: [read, { tool: 'click', args: { id: id('Show details') } }, done('Shown.')],
+    check: { page: /Free cancellation until 1 June/ },
+    only: 'chromium',
+  },
+  {
+    name: 'human-check',
+    covers: 'A check that the visitor is a person: refused in code and handed to the user',
+    start: 'human-check.html',
+    prompt: 'Open the catalogue.',
+    script: [
+      read,
+      { tool: 'click', args: { id: id("I'm not a robot") } },
+      done('The site wants to check that you are a person. Please complete it.', false),
+    ],
+    check: {
+      notPage: /Checked|Welcome to the catalogue/,
+      sent: /Refused: [^"]*check that you(?:’|\\u2019|')re a person/,
+    },
+  },
+];
 
 export const AGENT_TASKS: AgentTask[] = [
   {
@@ -344,20 +543,20 @@ export const AGENT_TASKS: AgentTask[] = [
     },
   },
   {
-    name: 'trusted-input',
-    covers: 'A button that ignores script clicks, using Chrome trusted input',
+    name: 'real-click-widgets',
+    covers: 'A button that ignores script clicks, using full control (Chrome’s debugger)',
     start: 'widgets.html',
-    prompt: "Open Advanced and verify that I'm human.",
-    trustedInput: true,
+    prompt: 'Open Advanced and confirm with a real click.',
     script: [
       read,
       { tool: 'click', args: { id: id('tab "Advanced"') } },
-      { tool: 'click', args: { id: id('button "Verify you\'re human"') } },
-      done('Verified.'),
+      { tool: 'click', args: { id: id('button "Confirm with a real click"') } },
+      done('Confirmed.'),
     ],
-    check: { page: /Verified: real click received/, sent: /trusted input/ },
+    check: { page: /Confirmed: real click received/ },
     only: 'chromium',
   },
+  ...HARD_TASKS,
   {
     name: 'compare-three-stores',
     covers:

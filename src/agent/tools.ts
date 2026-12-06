@@ -26,6 +26,14 @@ export interface HostResult {
   moved?: boolean;
   /** The page's address after the step, for loop detection. */
   url?: string;
+  /** A screenshot, which the loop shows the model after the tool result (base64). */
+  image?: { data: string; mediaType: string };
+}
+
+/** Which button, and whether to double-click. */
+export interface ClickOptions {
+  button?: 'left' | 'right' | 'middle';
+  double?: boolean;
 }
 
 export interface AgentHost {
@@ -42,7 +50,18 @@ export interface AgentHost {
   closeTab(tab: number): Promise<HostResult>;
   /** Uses one of the page's WebMCP tools; `args` is a JSON object as text. */
   useSiteTool(name: string, args: string): Promise<HostResult>;
+  /** Clicks what is at a point of the latest screenshot (in its pixels). */
+  clickAt(x: number, y: number, options?: ClickOptions): Promise<HostResult>;
+  /** A screenshot of the visible part of the tab, in `image`. */
+  screenshot(): Promise<HostResult>;
+  /** Presses OK (accept) or Cancel on the dialog the page opened. */
+  answerDialog(accept: boolean, text?: string): Promise<HostResult>;
+  /** Uploads files the user chooses to a file input or drop zone. */
+  uploadFile(id: number): Promise<HostResult>;
 }
+
+/** Tools for models that can see: they take and use screenshots. */
+export const VISION_TOOLS = ['screenshot', 'click_at'] as const;
 
 /** A table of results, passed to `done`. Every row has one cell per column. */
 export interface ResultTable {
@@ -110,9 +129,19 @@ export interface ToolHooks {
 }
 
 const id = z.number().int().positive().describe('Element ID from the latest page content');
+const button = z
+  .enum(['left', 'right', 'middle'])
+  .optional()
+  .describe("'right' opens the page's menu for it; 'middle' opens a link in a new tab");
+const double = z.boolean().optional().describe('Double-click, as to open or rename an item');
 const tab = z.number().int().positive().describe('The tab number, from list_tabs or open_tab');
 
-export function agentTools(host: AgentHost, hooks: ToolHooks) {
+/** Which tools to offer: the vision tools only to a model that can see images. */
+export interface ToolOptions {
+  vision?: boolean;
+}
+
+export function agentTools(host: AgentHost, hooks: ToolHooks, options: ToolOptions = {}) {
   let notes = 0;
   const run = async (
     name: string,
@@ -153,16 +182,87 @@ export function agentTools(host: AgentHost, hooks: ToolHooks) {
     }),
     click: tool({
       description:
-        'Clicks an element: a link, button, checkbox, tab, menu item or any clickable item.',
+        'Clicks an element: a link, button, checkbox, tab, menu item or any clickable item. Set double to double-click, or button to right-click for a menu.',
+      inputSchema: z.object({ id, button, double }),
+      execute: (input, { toolCallId }) =>
+        run('click', input, toolCallId, () =>
+          host.act({
+            type: 'click',
+            id: input.id,
+            ...(input.button && input.button !== 'left' ? { button: input.button } : {}),
+            ...(input.double ? { double: true } : {}),
+          }),
+        ),
+    }),
+    hover: tool({
+      description:
+        'Moves the pointer over an element without clicking, to open a menu or show what appears on hover. Then read what opened and click it.',
       inputSchema: z.object({ id }),
       execute: (input, { toolCallId }) =>
-        run('click', input, toolCallId, () => host.act({ type: 'click', id: input.id })),
+        run('hover', input, toolCallId, () => host.act({ type: 'hover', id: input.id })),
     }),
+    drag: tool({
+      description:
+        'Drags an element and drops it onto another, as to move a card between columns, reorder a list or drop onto a target.',
+      inputSchema: z.object({
+        id: id.describe('The element to drag'),
+        to_id: z.number().int().positive().describe('The element to drop it onto'),
+      }),
+      execute: (input, { toolCallId }) =>
+        run('drag', input, toolCallId, () =>
+          host.act({ type: 'drag', id: input.id, to: input.to_id }),
+        ),
+    }),
+    upload_file: tool({
+      description:
+        'Uploads a file to a file field or upload button. The user chooses the file in the panel; you never see its contents.',
+      inputSchema: z.object({ id: id.describe('The file field, upload button or drop zone') }),
+      execute: (input, { toolCallId }) =>
+        run('upload_file', input, toolCallId, () => host.uploadFile(input.id)),
+    }),
+    answer_dialog: tool({
+      description:
+        "Answers a dialog the page opened (an alert, a confirm question or a prompt), which freezes the page until it's answered: accept true presses OK, false presses Cancel.",
+      inputSchema: z.object({
+        accept: z.boolean(),
+        text: z.string().optional().describe('For a prompt: the text to enter before OK'),
+      }),
+      execute: (input, { toolCallId }) =>
+        run('answer_dialog', input, toolCallId, () => host.answerDialog(input.accept, input.text)),
+    }),
+    ...(options.vision
+      ? {
+          screenshot: tool({
+            description:
+              'Takes a screenshot of the visible part of the tab, with the page content. Use it when the page content leaves out what you need: drawings, charts, maps, canvas or visual layout.',
+            inputSchema: z.object({}),
+            execute: (input, { toolCallId }) =>
+              run('screenshot', input, toolCallId, () => host.screenshot()),
+          }),
+          click_at: tool({
+            description:
+              'Clicks at a point of the latest screenshot (x, y in its pixels), for things drawn on the page that have no ID, such as buttons on a canvas. Prefer click with an ID when there is one.',
+            inputSchema: z.object({
+              x: z.number().min(0),
+              y: z.number().min(0),
+              button,
+              double,
+            }),
+            execute: (input, { toolCallId }) =>
+              run('click_at', input, toolCallId, () =>
+                host.clickAt(input.x, input.y, {
+                  ...(input.button ? { button: input.button } : {}),
+                  ...(input.double ? { double: true } : {}),
+                }),
+              ),
+          }),
+        }
+      : {}),
     type: tool({
       description:
-        'Types text into a text field, replacing what is there unless clear is false. Set press_enter to submit afterwards (for search boxes).',
+        'Types text into a text field, replacing what is there unless clear is false. Without an id, types into the field that has focus. Set press_enter to submit afterwards (for search boxes).',
       inputSchema: z.object({
-        id,
+        id: id.optional(),
         text: z.string().describe('The text to type'),
         clear: z.boolean().optional().describe('Replace the current text (default true)'),
         press_enter: z.boolean().optional().describe('Press Enter after typing'),
@@ -171,12 +271,16 @@ export function agentTools(host: AgentHost, hooks: ToolHooks) {
         run('type', input, toolCallId, async () => {
           const typed = await host.act({
             type: 'type',
-            id: input.id,
+            ...(input.id !== undefined ? { id: input.id } : {}),
             text: input.text,
             clear: input.clear ?? true,
           });
           if (!input.press_enter || typed.ok === false) return typed;
-          const pressed = await host.act({ type: 'press_key', id: input.id, key: 'Enter' });
+          const pressed = await host.act({
+            type: 'press_key',
+            ...(input.id !== undefined ? { id: input.id } : {}),
+            key: 'Enter',
+          });
           const first = typed.text.split('\n\n')[0] ?? '';
           return { ...pressed, text: `${first}\n${pressed.text}`, changed: true };
         }),

@@ -94,10 +94,36 @@ The layers that matter most live in code, outside the model's reach.
   you've allowed; you can remove it in the browser's extension settings.
 - **Injected only when needed.** The page script isn't a manifest content script. It runs in the
   extension's isolated world, where page scripts can't see or call it.
-- **No `debugger` permission** in the normal build. Trusted input is an opt-in build.
+- **The `debugger` permission (Chrome only) is used only for a task's own tabs.** See
+  [Full control (Chrome)](#full-control-chrome) below.
 - **A task only sees its own tabs:** the tab it started in and the tabs it opened, never your
   other tabs. It may open at most six, they go into a tab group named *Tabnaut*, and it can only
   close tabs it opened.
+
+#### Full control (Chrome)
+
+Chrome builds ask for `debugger` at install, because Chrome can't grant it later. It lets an
+extension send real input to any tab, read its network traffic and take screenshots, so Chrome's
+warning reads as access to all your data on all websites. Tabnaut limits it in its own code:
+
+- It attaches only to the tabs of a running task, at the task's first step there, after the same
+  checks as every step: per-site access, the task's own sites, and the pages Tabnaut can never use.
+  Reading a page doesn't attach. It detaches when the task ends.
+- Chrome shows its *"started debugging this browser"* bar while it's attached. Closing the bar
+  stops Tabnaut using the debugger in that tab until the task ends. **Full control** in Settings
+  turns it off altogether.
+- The model never gets to run script or send debugger commands. Its tools are the same checked
+  actions as without full control: every click, key and drag goes through the policy and the
+  page's last check first, and a click at a point of a screenshot is judged as a click on the
+  element at that point.
+- It reads only what a step needs: the dialog the page opened, which requests a step set off (the
+  addresses aren't kept or sent), where elements with click handlers are, and a screenshot when a
+  model that can see asks for one.
+- Answering a page's dialog is checked like a click: OK on a question that deletes, sends or pays
+  asks you, and text typed into a `prompt()` goes through the data check.
+
+The limit is only as good as Tabnaut's code: a bug or a compromised build could use the permission
+on any tab. Firefox builds don't have it.
 
 ### 2. What the model sees
 
@@ -110,7 +136,7 @@ The layers that matter most live in code, outside the model's reach.
   number, security code, verification code or one-time code.
 - **Page content is marked as untrusted.** It is wrapped in a `page_content` block that the page
   can't close (a fake closing tag in the page is escaped), and the system prompt says page content
-  is information, not instructions.
+  is information, not instructions. Screenshots and what a dialog says count as page content too.
 - **Element IDs aren't in the DOM**, so a page can't read, move or forge them.
 - **Tab titles are marked as coming from the pages** when the agent lists its tabs, and each is
   cut to one short line.
@@ -135,7 +161,10 @@ of field it types into), then applies a fixed policy:
 | Buying or paying, deleting or cancelling, sending or posting, granting access or moving money, downloading or installing | Asks you |
 | Pressing Enter or Space on a control, with or without Ctrl, Alt, Shift or Cmd | The same checks as clicking it |
 | Ctrl+Enter or Cmd+Enter, which send in many web apps | Asks you (except a search on the same site) |
-| Pasting from the clipboard (trusted-input builds) | Asks you |
+| Pasting from the clipboard (with full control) | Asks you |
+| Any step on a check that you're a person (a CAPTCHA), except scrolling and hovering | Refused; the model asks you to complete it |
+| Answering a page's dialog with OK | Judged by what it asks, like a button; "leave this page?" asks you |
+| Dropping something onto a trash, bin or delete target | Asks you |
 | Typing text, or opening an address, with data that came from a different site | Asks you, showing the data and both sites |
 | Opening a new tab | The same checks as opening an address in the current tab |
 | Using a site's own script tool (WebMCP) that it marks read-only | Goes ahead (the hint only covers that site's own tool) |
@@ -287,7 +316,7 @@ Honest gaps, roughly in order of importance:
   that in the markup.
 - **A page acts during a click too.** The last check runs just before Tabnaut's click, but a page's
   own handlers that run as part of the click (on `mousedown`, say) could still change where its
-  form sends, as they could when you click yourself. With trusted input, there are also a few
+  form sends, as they could when you click yourself. With full control, there are also a few
   milliseconds between the last check and the click.
 - **Data tracking matches exact text.** It catches emails, numbers and phrases copied verbatim,
   also when typed into one field in pieces, but not data that the model paraphrases, encodes
@@ -315,6 +344,13 @@ Honest gaps, roughly in order of importance:
 - **Saved workflows replay typed text as it was saved**, except for steps that ask for a value on
   each run. If a task typed something it read on another site, the replay types it again; the
   cross-site check applies to what the replay itself has seen.
+- **The policy can't see what a canvas draws.** A click at a point of a screenshot on a canvas app
+  is judged by the canvas element's own name, which says nothing about the button drawn there.
+  **Ask before every step** covers it.
+- **The `debugger` permission is limited in code, not by Chrome.** See
+  [Full control (Chrome)](#full-control-chrome).
+- **CAPTCHAs are spotted by their usual words, markup and services.** A home-made check that
+  looks like none of them isn't recognised.
 - **No injection classifier yet.** Model susceptibility is measured in the evaluation phase, with
   real models.
 

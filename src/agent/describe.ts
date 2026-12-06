@@ -8,7 +8,25 @@ const VERBS: Record<string, string> = {
   select: 'Choose in',
   scroll: 'Scroll',
   press_key: 'Press',
+  hover: 'Hover over',
+  drag: 'Drag',
+  upload: 'Upload a file',
 };
+
+/** "Click", "Double-click", "Right-click" or "Middle-click". */
+function clickVerb(input: Record<string, unknown>): string {
+  if (input.button === 'right') return 'Right-click';
+  if (input.button === 'middle') return 'Middle-click';
+  return input.double ? 'Double-click' : 'Click';
+}
+
+/** ` at (80, 100)`, for a click on a point of a screenshot. */
+function atPoint(input: Record<string, unknown>): string {
+  const at = input.at as { x?: unknown; y?: unknown } | undefined;
+  return at && typeof at.x === 'number' && typeof at.y === 'number'
+    ? ` at (${Math.round(at.x)}, ${Math.round(at.y)})`
+    : '';
+}
 
 /** `[12] button "Sign in" disabled` → `button "Sign in"`. */
 export function targetFromLine(line: string | undefined): string | undefined {
@@ -52,11 +70,31 @@ export function describeStep(
     case 'extract':
       return `Look for "${String(input.query ?? '')}"`;
     case 'click':
-      return `Click ${target ?? 'element'}`;
+      return `${clickVerb(input)} ${target ?? 'element'}${atPoint(input)}`;
+    case 'click_at':
+      return `${clickVerb(input)} at (${Math.round(Number(input.x ?? 0))}, ${Math.round(Number(input.y ?? 0))})`;
+    case 'hover':
+      return `Hover over ${target ?? 'element'}`;
+    case 'drag': {
+      // The tool names the drop target `to_id`; the action, `to`.
+      const to = typeof input.to_id === 'number' ? input.to_id : input.to;
+      const onto =
+        typeof to === 'number'
+          ? (targetFromLine(lineFor(to)) ?? `[${to}]`)
+          : atPoint({ at: input.toPoint }).replace(' at ', '') || 'a point';
+      return `Drag ${target ?? 'element'} to ${onto}`;
+    }
+    case 'upload':
+    case 'upload_file':
+      return `Upload a file to ${target ?? 'element'}`;
+    case 'screenshot':
+      return 'Take a screenshot';
+    case 'answer_dialog':
+      return input.accept ? 'Press OK on the page’s dialog' : 'Press Cancel on the page’s dialog';
     case 'type': {
       const text = String(input.text ?? '');
       const shown = text.length > 30 ? `${text.slice(0, 29)}…` : text;
-      return `Type "${shown}" into ${target ?? 'field'}`;
+      return `Type "${shown}" into ${target ?? 'the focused field'}`;
     }
     case 'select':
       return `Choose "${String(input.option ?? '')}" in ${target ?? 'dropdown'}`;

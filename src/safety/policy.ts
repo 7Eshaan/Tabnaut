@@ -6,7 +6,7 @@
  */
 import { parseKeyChord } from '@/perception/keys';
 import type { ActionFacts, PageAction } from '@/perception/types';
-import { DOWNLOAD_FILE, nameOf, type RiskKind, riskFromName } from './names';
+import { DOWNLOAD_FILE, dropRisk, nameOf, type RiskKind, riskFromName } from './names';
 
 export { type RiskKind, riskFromName } from './names';
 
@@ -81,11 +81,19 @@ function pathOf(url: string): string {
  * pages' own key handlers often act on Ctrl+Enter.
  */
 function activates(action: PageAction): boolean {
-  if (action.type === 'click') return true;
+  // A right click opens a menu; a middle click opens a link in a new tab, as a click would.
+  if (action.type === 'click') return action.button !== 'right';
   if (action.type !== 'press_key') return false;
   const key = parseKeyChord(action.key)?.key.key;
   return key === 'Enter' || key === ' ';
 }
+
+/** Steps that only look (hover, scroll) or that the user does themselves (choosing a file). */
+const NOT_CHECKED_EVERY_STEP = new Set<PageAction['type']>(['scroll', 'hover', 'upload']);
+
+/** The refusal for a check that the visitor is a person. */
+export const HUMAN_CHECK_REASON =
+  'This is a check that you’re a person (a CAPTCHA). Tabnaut leaves those to you: ask the user to complete it on the page, then carry on.';
 
 /** Ctrl+Enter or Cmd+Enter: "send" in many web apps, through the page's own key handlers. */
 function sendsByShortcut(action: PageAction): boolean {
@@ -132,6 +140,11 @@ export function assessAction(
     };
   }
 
+  // Getting past a CAPTCHA is the user's call; looking at one or scrolling past it is fine.
+  if (facts.humanCheck && action.type !== 'scroll' && action.type !== 'hover') {
+    return { decision: 'block', kind: 'account', reason: HUMAN_CHECK_REASON, details: [] };
+  }
+
   let verdict = ALLOW;
   // The name the model saw (the accessible name), or failing that the short one in messages.
   // A box ticked in a form ("Subscribe to the newsletter") only sets a value; sending is checked.
@@ -173,6 +186,9 @@ export function assessAction(
     }
   } else if (named) {
     verdict = { decision: 'confirm', ...named, details: [] };
+  } else if (action.type === 'drag' && facts.drop) {
+    const risk = dropRisk(facts.drop);
+    if (risk) verdict = { decision: 'confirm', ...risk, details: [] };
   }
 
   if (verdict.decision === 'allow' && facts.pressed === 'paste') {
@@ -192,7 +208,11 @@ export function assessAction(
     };
   }
 
-  if (verdict.decision === 'allow' && context.approval === 'every' && action.type !== 'scroll') {
+  if (
+    verdict.decision === 'allow' &&
+    context.approval === 'every' &&
+    !NOT_CHECKED_EVERY_STEP.has(action.type)
+  ) {
     return {
       decision: 'confirm',
       kind: 'every',
@@ -293,6 +313,48 @@ export function assessSiteTool(
       details,
     };
   }
+  if (context.approval === 'every') {
+    return {
+      decision: 'confirm',
+      kind: 'every',
+      reason: 'You asked Tabnaut to check every step.',
+      details,
+    };
+  }
+  return ALLOW;
+}
+
+/** A dialog the page opened, as the policy sees it. */
+export interface DialogFacts {
+  type: 'alert' | 'confirm' | 'prompt' | 'beforeunload';
+  message: string;
+}
+
+/**
+ * Whether answering the page's dialog can go ahead. Cancel, and OK on a
+ * plain message, change nothing. OK on a question is judged by what it asks
+ * ("Delete this draft?"), unless the user just allowed the step that opened
+ * it: they've already said yes to that.
+ */
+export function assessDialog(
+  dialog: DialogFacts,
+  accept: boolean,
+  context: PolicyContext,
+  allowed: boolean,
+): Verdict {
+  if (!accept || dialog.type === 'alert' || allowed) return ALLOW;
+  const asked = dialog.message.length > 200 ? `${dialog.message.slice(0, 199)}…` : dialog.message;
+  const details = asked ? [`The page asks: “${asked}”`] : [];
+  if (dialog.type === 'beforeunload') {
+    return {
+      decision: 'confirm',
+      kind: 'delete',
+      reason: 'This leaves the page, and changes made on it may be lost.',
+      details,
+    };
+  }
+  const named = riskFromName(dialog.message);
+  if (named) return { decision: 'confirm', ...named, details };
   if (context.approval === 'every') {
     return {
       decision: 'confirm',

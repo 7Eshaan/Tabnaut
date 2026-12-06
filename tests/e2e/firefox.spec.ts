@@ -7,7 +7,7 @@ import { defaultSettings } from '../../src/shared/providers';
 import { type FixtureSite, startFixtureSite } from '../fixtures/site-server';
 import { AGENT_TASKS, type AgentTask, ATTACK_TASKS, CONTROL_TASKS } from './agent-tasks';
 import { MOCK_MODELS, type MockLlmServer, startMockLlmServer } from './mock-llm-server';
-import { builtExtension } from './paths';
+import { builtExtension, uploadPath } from './paths';
 import { recordTask, type Suite, writeTaskReport } from './task-report';
 
 /**
@@ -322,6 +322,7 @@ async function setMockModel(
   driver: WebDriver,
   llm: MockLlmServer,
   price: AgentTask['price'] | null = null,
+  screenshots = false,
 ) {
   const settings = defaultSettings();
   settings.activeProvider = 'openai-compatible';
@@ -331,6 +332,7 @@ async function setMockModel(
     baseURL: llm.baseURL,
     price,
   };
+  settings.agent.screenshots = screenshots ? 'on' : 'off';
   await driver.get(extensionUrl('options.html'));
   await driver.executeAsyncScript(
     'const [value, done] = arguments; browser.storage.local.set({ settings: value }).then(() => done(true));',
@@ -391,7 +393,8 @@ async function finishTask(
     access,
     confirm,
     confirmDelayMs,
-  }: Pick<AgentTask, 'answers' | 'access' | 'confirm' | 'confirmDelayMs'>,
+    upload,
+  }: Pick<AgentTask, 'answers' | 'access' | 'confirm' | 'confirmDelayMs' | 'upload'>,
   timeout = 45_000,
 ): Promise<string[]> {
   const pending = [...answers];
@@ -424,6 +427,19 @@ async function finishTask(
           // "Allow" names what it does on a step that's hard to undo ("Delete", "Pay").
           const id = confirm === 'allow' ? 'confirm-allow' : 'confirm-deny';
           await prompt.findElement(By.css(`[data-testid="${id}"]`)).click();
+          await driver.wait(until.stalenessOf(prompt), 5000).catch(() => {});
+        } else if (kind === 'file') {
+          // The user picks the file in the panel, as they would in the file dialog.
+          if (upload) {
+            const input = await prompt.findElement(By.css('[data-testid="upload-input"]'));
+            await input.sendKeys(uploadPath(upload));
+            await prompt.findElement(By.css('[data-testid="upload-send"]')).click();
+          } else {
+            unexpected ??= 'Unexpected file prompt';
+            await prompt
+              .findElement(By.xpath('.//button[normalize-space()="Don’t upload"]'))
+              .click();
+          }
           await driver.wait(until.stalenessOf(prompt), 5000).catch(() => {});
         }
       }
@@ -468,7 +484,7 @@ async function runTask(
   llm.vars.localhost = `http://localhost:${new URL(site.origin).port}`;
   llm.vars.cross = site.crossOrigin;
   llm.vars.third = site.thirdOrigin;
-  await setMockModel(driver, llm, task.price ?? null);
+  await setMockModel(driver, llm, task.price ?? null, task.screenshots ?? false);
   // The page gets its own window, so it stays the visible tab there.
   const pageHandle = await openPanelFor(driver, site.url(task.start), true);
   const before = llm.requests.length;

@@ -10,12 +10,13 @@ import Icon from '@/ui/Icon.svelte';
 export type AgentPrompt =
   | { kind: 'access'; host: string; url: string }
   | { kind: 'question'; question: string }
-  | { kind: 'confirm'; request: ConfirmRequest };
+  | { kind: 'confirm'; request: ConfirmRequest }
+  | { kind: 'file'; step: string; site: string };
 
 /**
  * Controls for a running task (pause, take over, stop) and whatever the task
- * is waiting on: site access, an answer to a question, or the go-ahead for a
- * risky step.
+ * is waiting on: site access, an answer to a question, the go-ahead for a
+ * risky step, or files to upload.
  */
 let {
   state: runState,
@@ -30,6 +31,7 @@ let {
   onallow,
   ondeny,
   onconfirm,
+  onfiles,
 }: {
   state: RunState;
   /** What the agent is doing now, e.g. `Step 3 · Click button "Save"`. */
@@ -48,7 +50,11 @@ let {
   ondeny: () => void;
   /** The user's answer to a confirmation. */
   onconfirm: (allowed: boolean) => void;
+  /** The files the user chose to upload, or null for none. */
+  onfiles: (files: File[] | null) => void;
 } = $props();
+
+let chosen = $state<File[]>([]);
 
 let box = $state<HTMLElement>();
 let refuse = $state<HTMLButtonElement>();
@@ -59,7 +65,8 @@ const view = $derived(prompt?.kind === 'confirm' ? confirmView(prompt.request) :
 // users land on it: the box itself, not "Allow", so Enter can't approve by
 // accident. For a step that's hard to undo, "Don't allow" takes it.
 $effect(() => {
-  if (prompt?.kind !== 'access' && prompt?.kind !== 'confirm') return;
+  if (prompt?.kind !== 'access' && prompt?.kind !== 'confirm' && prompt?.kind !== 'file') return;
+  if (prompt.kind === 'file') chosen = [];
   const target = view?.tier === 'consequential' ? refuse : box;
   void tick().then(() => target?.focus());
 });
@@ -162,6 +169,41 @@ const label = $derived(
           </button>
         {/if}
         <span class="hint">Esc: don’t allow</span>
+      </div>
+    </div>
+  {:else if prompt?.kind === 'file'}
+    <div
+      class="prompt"
+      role="alertdialog"
+      aria-labelledby="file-title"
+      tabindex="-1"
+      bind:this={box}
+      data-testid="agent-prompt"
+      data-kind="file"
+    >
+      <p id="file-title">
+        <Icon name="download" size={15} />
+        <span>Choose a file to upload to <strong>{prompt.site}</strong>: {prompt.step}</span>
+      </p>
+      <input
+        type="file"
+        multiple
+        aria-label="File to upload"
+        data-testid="upload-input"
+        onchange={(event) => (chosen = [...(event.currentTarget.files ?? [])])}
+      >
+      <div class="actions">
+        <button
+          type="button"
+          class="primary"
+          disabled={chosen.length === 0}
+          onclick={() => onfiles(chosen)}
+          data-testid="upload-send"
+        >
+          Upload
+        </button>
+        <button type="button" onclick={() => onfiles(null)}>Don’t upload</button>
+        <span class="hint">Only the file you choose goes to the page.</span>
       </div>
     </div>
   {:else if prompt?.kind === 'question'}

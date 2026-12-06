@@ -73,7 +73,48 @@ interface Walk {
   getFrameId?: (frame: Element) => number | undefined;
   /** Background colours behind elements, for spotting text that matches its background. */
   backdrops: BackdropCache;
+  /** Where the debugger found click handlers (see `SnapshotOptions.clickable`), by corner. */
+  handlers: ReadonlyMap<string, Rect[]>;
 }
+
+const cornerKey = (x: number, y: number) => `${Math.round(x)},${Math.round(y)}`;
+
+/** Click-handler rects by their rounded top-left corner, for `hasHandler`. */
+function handlerMap(rects: readonly Rect[]): Map<string, Rect[]> {
+  const map = new Map<string, Rect[]>();
+  for (const rect of rects) {
+    const key = cornerKey(rect.x, rect.y);
+    const list = map.get(key) ?? [];
+    list.push(rect);
+    map.set(key, list);
+  }
+  return map;
+}
+
+/** Whether the debugger found a click handler on a box this one (within a pixel, for rounding). */
+function hasHandler(rect: Rect, handlers: ReadonlyMap<string, Rect[]>): boolean {
+  const near = (a: number, b: number) => Math.abs(a - b) <= 1.5;
+  for (const dx of [-1, 0, 1]) {
+    for (const dy of [-1, 0, 1]) {
+      const list = handlers.get(cornerKey(rect.x + dx, rect.y + dy));
+      if (
+        list?.some(
+          (other) =>
+            near(other.x, rect.x) &&
+            near(other.y, rect.y) &&
+            near(other.width, rect.width) &&
+            near(other.height, rect.height),
+        )
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Cursors that say an element can be clicked or dragged. */
+const ACTIVE_CURSORS = new Set(['pointer', 'grab', 'move']);
 
 export interface CollectOptions extends SnapshotOptions {
   registry: ElementRegistry;
@@ -99,6 +140,7 @@ export function collect(doc: Document, options: CollectOptions): FrameSnapshot {
     labels: labelTargets(doc),
     getFrameId: options.getFrameId,
     backdrops: new Map(),
+    handlers: handlerMap(options.clickable ?? []),
   };
 
   const modal = findModal(doc);
@@ -214,8 +256,14 @@ function visit(node: Node, walk: Walk, out: Pending[], state: VisitState): void 
   const rect = rectOf(element, walk);
   if (isOffPage(rect, element, walk)) return;
 
-  const pointer = style.cursor === 'pointer';
-  const kind = classify(element, pointer && !state.parentPointer);
+  // A pointer (or grab) cursor is inherited, so only where it starts is a hint.
+  const pointer = ACTIVE_CURSORS.has(style.cursor);
+  const ownHint =
+    element.getAttribute('draggable') === 'true' ||
+    (walk.handlers.size > 0 &&
+      element.ownerDocument === walk.rootDoc &&
+      hasHandler(rect, walk.handlers));
+  const kind = classify(element, (pointer && !state.parentPointer) || ownHint);
   const selfVisible = style.visibility === 'visible';
   const childState: VisitState = { inControl: state.inControl, parentPointer: pointer };
 

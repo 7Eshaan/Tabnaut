@@ -8,8 +8,20 @@ import { hasPageContent, stripPageContent } from './page-content';
  */
 export function pruneOldPages(messages: readonly ModelMessage[]): ModelMessage[] {
   const keep = newestPage(messages);
+  const image = newestImage(messages);
 
   return messages.map((message, m) => {
+    // Only the newest screenshot shows the page as it is; older ones cost a lot and mislead.
+    if (message.role === 'user' && m !== image && typeof message.content !== 'string') {
+      if (!message.content.some((part) => part.type === 'image')) return message;
+      return {
+        ...message,
+        content: [
+          ...message.content.filter((part) => part.type !== 'image'),
+          { type: 'text' as const, text: OLD_SCREENSHOT },
+        ],
+      };
+    }
     if (message.role !== 'tool') return message;
     let touched = false;
     const content = message.content.map((part, p) => {
@@ -22,6 +34,19 @@ export function pruneOldPages(messages: readonly ModelMessage[]): ModelMessage[]
     });
     return touched ? { ...message, content } : message;
   });
+}
+
+/** Stands in for a screenshot taken before the newest one. */
+export const OLD_SCREENSHOT = '[An earlier screenshot, removed: the page has moved on since.]';
+
+/** The index of the newest user message with an image in it, or -1. */
+function newestImage(messages: readonly ModelMessage[]): number {
+  return messages.findLastIndex(
+    (message) =>
+      message.role === 'user' &&
+      typeof message.content !== 'string' &&
+      message.content.some((part) => part.type === 'image'),
+  );
 }
 
 /** Where the newest page content is (the one `pruneOldPages` keeps), if any. */

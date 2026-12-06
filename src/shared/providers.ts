@@ -92,8 +92,13 @@ export const settingsSchema = z.object({
     }),
   agent: z
     .object({
-      /** Chrome builds with the debugger permission only: real mouse and key events. */
-      trustedInput: z.boolean().default(false),
+      /**
+       * Chrome: work through the debugger (ADR 0031), for real mouse and key
+       * input, the page's dialogs, network waits and screenshots.
+       */
+      fullControl: z.boolean().default(true),
+      /** Let the model take screenshots: 'auto' when the model is known to see images. */
+      screenshots: z.enum(['auto', 'on', 'off']).default('auto'),
       /** Ask before risky steps only (the default), or before every step. */
       approval: z.enum(['risky', 'every']).default('risky'),
       /** Write a plan for the user to review and edit before a task acts. */
@@ -101,7 +106,13 @@ export const settingsSchema = z.object({
       /** Keep a journal of tasks on this device (ADR 0028). */
       journal: z.boolean().default(true),
     })
-    .default({ trustedInput: false, approval: 'risky', planFirst: false, journal: true }),
+    .default({
+      fullControl: true,
+      screenshots: 'auto',
+      approval: 'risky',
+      planFirst: false,
+      journal: true,
+    }),
 });
 export type Settings = z.infer<typeof settingsSchema>;
 
@@ -116,6 +127,28 @@ export interface ResolvedProvider {
   model: string;
   /** Normalised: no trailing slash. */
   baseURL: string;
+}
+
+/** Models known to read images, by provider; other OpenAI-compatible models by name. */
+const SEES: Record<ProviderId, RegExp> = {
+  anthropic: /^claude-/i,
+  openai: /^(gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|o3|o4|chatgpt-4o)/i,
+  google: /^(models\/)?gemini-/i,
+  'openai-compatible':
+    /(vision|[-_/]vl\b|-vl-|llava|pixtral|gemma-?3|llama-4|llama-3\.2-\d+b-vision|qwen2\.5-vl|qwen3-vl|minicpm-v|internvl|phi-3\.5-vision|phi-4-multimodal|multimodal|gpt-4o|gpt-4\.1|gpt-5|claude|gemini)/i,
+};
+
+/** Whether the model is known to read images (for the screenshot tools). */
+export function modelSees(provider: Pick<ResolvedProvider, 'id' | 'model'>): boolean {
+  return SEES[provider.id].test(provider.model);
+}
+
+/** Whether to offer the screenshot tools: the user's setting, or 'auto' by the model. */
+export function screenshotsOn(
+  setting: Settings['agent']['screenshots'],
+  provider: Pick<ResolvedProvider, 'id' | 'model'>,
+): boolean {
+  return setting === 'on' || (setting === 'auto' && modelSees(provider));
 }
 
 export type ResolveResult =

@@ -3,9 +3,10 @@
  * tab it started in, plus tabs it opens), asks for site access when the task
  * reaches a new site, and returns the updated page after every action.
  */
-import { type PageActor, waitForLoad } from '@/page/act-page';
+import { type ActOutcome, dialogText, type PageActor, waitForLoad } from '@/page/act-page';
 import type { PageReader } from '@/page/read-page';
-import { accessFor, type PageAccess, siteKey } from '@/page/site-access';
+import { MAX_SCREENSHOT_EDGE } from '@/page/screenshot';
+import { accessFor, hasAllSitesAccess, type PageAccess, siteKey } from '@/page/site-access';
 import {
   type PageSiteTools,
   type PageToolForm,
@@ -15,12 +16,13 @@ import {
 import { groupTabs } from '@/page/tab-group';
 import { MAX_VISITS } from '@/perception/collect';
 import { parseKeyChord } from '@/perception/keys';
-import type { ActionFacts } from '@/perception/types';
+import type { ActionFacts, SnapshotOptions, UploadFile } from '@/perception/types';
 import { confirmView } from '@/safety/confirm-view';
 import { factsDigest } from '@/safety/digest';
 import {
   type ApprovalMode,
   assessAction,
+  assessDialog,
   assessNavigate,
   assessSiteTool,
   type ConfirmRequest,
@@ -50,7 +52,7 @@ import type { RunControl } from './control';
 import { describeStep, fullTarget } from './describe';
 import { wrapPageContent } from './page-content';
 import { TAB_LIMIT, TaskTabs, type TaskTabsState } from './task-tabs';
-import type { AgentAction, AgentHost, HostResult } from './tools';
+import type { AgentAction, AgentHost, ClickOptions, HostResult } from './tools';
 
 /** Waiting for text gives up after this long. */
 export const WAIT_LIMIT_MS = 15_000;
@@ -76,6 +78,11 @@ export interface BrowserHostOptions {
   askUser(question: string): Promise<string>;
   /** Asks the user to allow a risky step; resolves with whether they did. */
   confirm(request: ConfirmRequest): Promise<boolean>;
+  /**
+   * Asks the user to choose files to upload for a step; resolves with them,
+   * or null when they choose none. Without it, the agent can't upload.
+   */
+  chooseFile?(request: { step: string; site: string }): Promise<UploadFile[] | null>;
   /** The user's approval setting, read when each step is checked. */
   approval(): ApprovalMode;
   /**
@@ -221,6 +228,12 @@ export class BrowserHost implements AgentHost {
   #group: number | null = null;
   /** Said once, in the next tab tool's result: the current tab was closed and the task moved. */
   #notice = '';
+  /** By tab: the image pixels per page pixel of its latest screenshot (for click_at). */
+  readonly #shotScale = new Map<number, number>();
+  /** By tab: elements found at a point of a screenshot, as page lines (for step labels). */
+  readonly #pointLines = new Map<number, Map<number, string>>();
+  /** Tabs where the user allowed the step that opened the page's dialog: answering it isn't asked again. */
+  readonly #dialogAllowed = new Set<number>();
 
   constructor(options: BrowserHostOptions) {
     this.#o = options;
@@ -262,7 +275,8 @@ export class BrowserHost implements AgentHost {
   /** The snapshot line for an element ID in the current tab, for step labels. */
   lineFor(id: number): string | undefined {
     const tab = this.#tabs.current;
-    return tab ? this.#lines.get(tab.id)?.get(id) : undefined;
+    if (!tab) return undefined;
+    return this.#lines.get(tab.id)?.get(id) ?? this.#pointLines.get(tab.id)?.get(id);
   }
 
   /**
@@ -309,6 +323,11 @@ export class BrowserHost implements AgentHost {
   async #ensureAccess(): Promise<void> {
     const { browserName, control } = this.#o;
     const tabId = this.tabId;
+    // A dialog freezes the page: nothing can read it or act on it until it's answered.
+    const dialog = this.#o.actor.dialog(tabId);
+    if (dialog) {
+      throw new HostError(`${dialogText(dialog)} Answer it before anything else.`);
+    }
     const tab = await browser.tabs.get(tabId).catch(() => undefined);
     if (!tab) {
       const label = this.#tabs.current?.label;
@@ -390,12 +409,23 @@ export class BrowserHost implements AgentHost {
    * listing for the same document is used again.
    */
   async #page(before = '', { fresh = true } = {}): Promise<{ text: string; url: string }> {
-    const read = await this.#o.reader.snapshot(this.tabId, undefined, {}, this.#keepFrame());
+    const read = await this.#o.reader.snapshot(
+      this.tabId,
+      undefined,
+      await this.#readOptions(),
+      this.#keepFrame(),
+    );
     this.#remember(read.formatted.text);
     const tools = formatSiteTools((await this.#siteTools({ top: read.top, fresh })).tools);
     const text = [before, read.formatted.text, tools].filter(Boolean).join('\n\n');
     this.#saw(read.page.url, text);
     return { text: wrapPageContent(read.page.url, text), url: read.page.url };
+  }
+
+  /** With full control, where the page has click handlers, so the reader lists those elements too. */
+  async #readOptions(extra: SnapshotOptions = {}): Promise<SnapshotOptions> {
+    const clickable = await this.#o.actor.clickable(this.tabId).catch(() => []);
+    return clickable.length > 0 ? { ...extra, clickable } : extra;
   }
 
   async readPage(mode: 'elements' | 'text'): Promise<HostResult> {
@@ -416,7 +446,7 @@ export class BrowserHost implements AgentHost {
     const read = await this.#o.reader.snapshot(
       this.tabId,
       Number.POSITIVE_INFINITY,
-      { maxNodes: EXTRACT_MAX_NODES },
+      await this.#readOptions({ maxNodes: EXTRACT_MAX_NODES }),
       this.#keepFrame(),
     );
     this.#remember(read.formatted.text);
@@ -491,7 +521,9 @@ export class BrowserHost implements AgentHost {
    * Returns why it mustn't run, or the fingerprint of the facts it was allowed
    * on, which the page checks again just before acting.
    */
-  async #check(action: AgentAction): Promise<{ refused: HostResult } | { expect: string }> {
+  async #check(
+    action: AgentAction,
+  ): Promise<{ refused: HostResult } | { expect: string; asked: boolean; site: string }> {
     const { actor } = this.#o;
     const tabId = this.tabId;
     const facts = await actor.facts(tabId, action);
@@ -540,7 +572,11 @@ export class BrowserHost implements AgentHost {
         },
       };
     }
-    return { expect: factsDigest(facts) };
+    return {
+      expect: factsDigest(facts),
+      asked: verdict.decision === 'confirm',
+      site: hostOf(facts.origin),
+    };
   }
 
   /** Why an element ID doesn't work here, when it belongs to another of the task's tabs. */
@@ -581,7 +617,27 @@ export class BrowserHost implements AgentHost {
     await this.#ensureAccess();
     const checked = await this.#check(action);
     if ('refused' in checked) return checked.refused;
-    const outcome = await this.#o.actor.act(this.tabId, action, checked.expect);
+    return this.#run(action, checked);
+  }
+
+  /** Runs a checked action and returns what it did, with the page after it. */
+  async #run(
+    action: AgentAction,
+    checked: { expect: string; asked: boolean },
+  ): Promise<HostResult> {
+    const tabId = this.tabId;
+    const outcome = await this.#o.actor.act(tabId, action, checked.expect);
+    // What a dialog said is page content, like anything else the page shows.
+    for (const gone of outcome.closedDialogs ?? []) this.#saw(gone.url, gone.message);
+    const dialog = this.#o.actor.dialog(tabId);
+    if (dialog) {
+      // The page can't be read until the dialog is answered. If the user just
+      // allowed this step, answering the dialog it opened isn't asked again.
+      if (checked.asked) this.#dialogAllowed.add(tabId);
+      else this.#dialogAllowed.delete(tabId);
+      this.#saw(dialog.url, dialog.message);
+      return { ok: true, changed: true, moved: true, text: outcome.message };
+    }
     // A new page may be on a site Tabnaut hasn't been allowed on yet.
     if (outcome.navigated) await this.#ensureAccess();
     const page = await this.#page('', { fresh: outcome.navigated || outcome.moved === true });
@@ -592,6 +648,138 @@ export class BrowserHost implements AgentHost {
       url: page.url,
       text: `${outcome.message}\n\n${page.text}`,
     };
+  }
+
+  /** Clicks what is at a point of the latest screenshot, checked like any click. */
+  async clickAt(x: number, y: number, options: ClickOptions = {}): Promise<HostResult> {
+    await this.#ensureAccess();
+    const tabId = this.tabId;
+    const scale = this.#shotScale.get(tabId);
+    if (scale === undefined) {
+      return {
+        ok: false,
+        changed: false,
+        text: 'Take a screenshot first: click_at uses a point in the latest screenshot.',
+      };
+    }
+    const point = { x: Math.round(x / scale), y: Math.round(y / scale) };
+    const hit = await this.#o.actor.elementAt(tabId, point);
+    if (!hit.found) {
+      return {
+        ok: false,
+        changed: false,
+        text:
+          hit.reason === 'frame'
+            ? 'That point is in a frame from another site. Use read_page and the IDs of what is in it.'
+            : 'There is nothing at that point of the page.',
+      };
+    }
+    let lines = this.#pointLines.get(tabId);
+    if (!lines) {
+      lines = new Map();
+      this.#pointLines.set(tabId, lines);
+    }
+    lines.set(hit.id, `[${hit.id}] ${hit.target}`);
+    return this.act({
+      type: 'click',
+      id: hit.id,
+      at: point,
+      ...(options.button ? { button: options.button } : {}),
+      ...(options.double ? { double: true } : {}),
+    });
+  }
+
+  /**
+   * A screenshot of the visible part of the tab, for models that can see.
+   * The page is read too, so what the screenshot shows is noted for the data
+   * checks like any page content, and the model has the IDs to go with it.
+   */
+  async screenshot(): Promise<HostResult> {
+    await this.#ensureAccess();
+    const tabId = this.tabId;
+    if (this.#o.browserName === 'firefox' && !(await hasAllSitesAccess())) {
+      return {
+        ok: false,
+        changed: false,
+        text: 'Screenshots in Firefox need Tabnaut to have access to all sites (in its settings). Use read_page instead.',
+      };
+    }
+    const shot = await this.#o.actor.screenshot(tabId, MAX_SCREENSHOT_EDGE);
+    this.#shotScale.set(tabId, shot.scale);
+    const page = await this.#page();
+    return {
+      url: page.url,
+      image: { data: shot.data, mediaType: shot.mediaType },
+      text: `Screenshot of the tab, ${shot.width}×${shot.height} pixels: it follows as an image. It is page content, like the text below. To click something it shows that has no ID below, use click_at with a point in the image.\n\n${page.text}`,
+    };
+  }
+
+  /** Answers the dialog the page opened (OK or Cancel), checked like a step. */
+  async answerDialog(accept: boolean, text?: string): Promise<HostResult> {
+    const { actor, provenance } = this.#o;
+    const tabId = this.tabId;
+    const dialog = actor.dialog(tabId);
+    if (!dialog) {
+      // The user may have answered it on the page already.
+      const closed = await actor.dialogClosed(tabId);
+      if (!closed) {
+        return { ok: false, changed: false, text: 'There is no dialog open on the page.' };
+      }
+      this.#dialogAllowed.delete(tabId);
+      return this.#afterDialog(closed);
+    }
+    const allowed = this.#dialogAllowed.has(tabId);
+    let verdict = assessDialog(dialog, accept, { approval: this.#o.approval() }, allowed);
+    if (accept && dialog.type === 'prompt' && text) {
+      const data = provenance.check(text, originOf(dialog.url), { personal: false });
+      if (data) verdict = stricter(verdict, data);
+    }
+    const step = describeStep('answer_dialog', { accept }, () => undefined);
+    const gate = await this.#gate(verdict, step, hostOf(dialog.url));
+    if (gate) return gate;
+    this.#dialogAllowed.delete(tabId);
+    return this.#afterDialog(await actor.answerDialog(tabId, accept, text));
+  }
+
+  /** What answering a dialog led to, with the page after it. */
+  async #afterDialog(outcome: ActOutcome): Promise<HostResult> {
+    for (const gone of outcome.closedDialogs ?? []) this.#saw(gone.url, gone.message);
+    if (this.#o.actor.dialog(this.tabId)) {
+      return { ok: true, changed: true, moved: true, text: outcome.message };
+    }
+    if (outcome.navigated) await this.#ensureAccess();
+    const page = await this.#page();
+    return {
+      ok: outcome.ok,
+      changed: true,
+      moved: true,
+      url: page.url,
+      text: `${outcome.message}\n\n${page.text}`,
+    };
+  }
+
+  /** Uploads files the user chooses to a file input (or drop zone), checked like a step. */
+  async uploadFile(id: number): Promise<HostResult> {
+    await this.#ensureAccess();
+    const { chooseFile, control } = this.#o;
+    if (!chooseFile) {
+      return { ok: false, changed: false, text: 'Uploading files isn’t available here.' };
+    }
+    const action: AgentAction = { type: 'upload', id };
+    const checked = await this.#check(action);
+    if ('refused' in checked) return checked.refused;
+    const step = describeStep('upload', action as Record<string, unknown>, (line) =>
+      this.lineFor(line),
+    );
+    const files = await control.race(chooseFile({ step, site: checked.site }));
+    if (!files?.length) {
+      return {
+        ok: false,
+        changed: false,
+        text: "The user didn't choose a file. Ask them how to continue, or call done.",
+      };
+    }
+    return this.#run({ ...action, files }, checked);
   }
 
   /**
@@ -1072,7 +1260,10 @@ export class BrowserHost implements AgentHost {
 
   /** Hides the working frame on every tab when the task ends. */
   async end(): Promise<void> {
-    await Promise.all(this.#tabs.all.map((tab) => this.#o.actor.working(tab.id, 'off')));
+    const { actor } = this.#o;
+    // A page frozen by a dialog can't be reached; the user answers it.
+    const reachable = this.#tabs.all.filter((tab) => !actor.dialog(tab.id));
+    await Promise.all(reachable.map((tab) => actor.working(tab.id, 'off')));
   }
 
   async setPaused(paused: boolean): Promise<void> {

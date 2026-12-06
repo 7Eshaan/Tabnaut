@@ -35,7 +35,10 @@ describe('manifest config', () => {
     for (const browser of ['chrome', 'firefox'] as const) {
       const manifest = await manifestFor(browser);
       expect(manifest.host_permissions).toBeUndefined();
-      expect(manifest.permissions).toEqual(['storage', 'scripting', 'tabs', 'tabGroups']);
+      // Chrome also asks for the debugger, for full control (ADR 0031). Tabnaut attaches it only to
+      // a running task's tabs, after the same per-site checks as everything else.
+      const extra = browser === 'chrome' ? ['debugger'] : [];
+      expect(manifest.permissions).toEqual(['storage', 'scripting', 'tabs', 'tabGroups', ...extra]);
       expect(manifest.optional_host_permissions).toEqual(['<all_urls>']);
       expect(manifest.content_scripts).toBeUndefined();
     }
@@ -50,7 +53,7 @@ describe('manifest config', () => {
       command: 'build',
     });
     expect(manifest.host_permissions).toEqual(['http://127.0.0.1/*']);
-    // ...and include Chrome's debugger, to test trusted input.
+    // ...and, like every Chrome build, Chrome's debugger, for full control.
     expect(manifest.permissions).toContain('debugger');
   });
 
@@ -79,10 +82,9 @@ describe('manifest config', () => {
     expect(manifest.permissions).not.toContain('debugger');
   });
 
-  it('leaves the debugger permission out of store builds', async () => {
-    for (const browser of ['chrome', 'firefox'] as const) {
-      expect((await manifestFor(browser)).permissions).not.toContain('debugger');
-    }
+  it('asks for the debugger in Chrome builds only, for full control', async () => {
+    expect((await manifestFor('chrome')).permissions).toContain('debugger');
+    expect((await manifestFor('firefox')).permissions).not.toContain('debugger');
   });
 
   it('keeps local-only files out of the sources zip Mozilla reviews', () => {

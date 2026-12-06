@@ -6,9 +6,10 @@
  * anything the model says.
  */
 import { accessibleName, nameHint } from './accname';
-import { describe as describeElement, editableIn, keyEffect } from './act';
+import { describeElement, editableIn, keyEffect } from './act';
 import { secretKind } from './collect';
 import { deepActiveElement } from './dom';
+import { elementAt } from './gestures';
 import { parseKeyChord } from './keys';
 import type { ElementRegistry } from './registry';
 import { classify } from './roles';
@@ -161,6 +162,46 @@ function activationFacts(facts: ActionFacts, element: Element): void {
   if (link) facts.link = link;
 }
 
+/** Words of a check that the visitor is a person. */
+const HUMAN_CHECK_WORDS =
+  /\b(i[’']?m not a robot|i am not a robot|i[’']?m (?:a )?human|verify (?:that )?you(?:[’']re| are) (?:a )?human|are you (?:a )?(?:human|robot)|confirm you(?:[’']re| are) (?:a )?human|press (?:and|&) hold|human verification|captcha)\b/i;
+/** The markup the common CAPTCHA services put on a page. */
+const HUMAN_CHECK_MARKUP =
+  '.g-recaptcha, .h-captcha, .cf-turnstile, #px-captcha, .px-captcha, .geetest_holder, [data-sitekey]';
+/** Class names and IDs that say a box holds a CAPTCHA. */
+const HUMAN_CHECK_NAMES = /captcha|turnstile|challenge-(?:form|widget|box)/i;
+/** How far up from an element a CAPTCHA's box can be: a wrapper round a whole form doesn't count. */
+const HUMAN_CHECK_DEPTH = 3;
+/** The CAPTCHA services' own frames. */
+const HUMAN_CHECK_HOSTS =
+  /(^|\.)(recaptcha\.net|hcaptcha\.com|challenges\.cloudflare\.com|arkoselabs\.com|funcaptcha\.com|geetest\.com|perimeterx\.net|px-cloud\.net)$/;
+
+/**
+ * Whether `element` is part of a check that the visitor is a person: a
+ * CAPTCHA's own frame, its markup, or a control that says so. Tabnaut leaves
+ * those to the user (ADR 0031): passing them is the user's call, not the agent's.
+ */
+export function isHumanCheck(element: Element): boolean {
+  const location = element.ownerDocument.location;
+  try {
+    const host = location.hostname;
+    if (HUMAN_CHECK_HOSTS.test(host)) return true;
+    if (/(^|\.)google\.com$/.test(host) && location.pathname.startsWith('/recaptcha')) return true;
+  } catch {
+    // An opaque or unreadable location: go by the markup.
+  }
+  let node: Element | null = element;
+  for (let depth = 0; node && depth <= HUMAN_CHECK_DEPTH; depth++, node = node.parentElement) {
+    if (/^(body|html|form|main)$/.test(node.localName)) break;
+    if (node.matches(HUMAN_CHECK_MARKUP)) return true;
+    if (HUMAN_CHECK_NAMES.test(`${node.id} ${node.getAttribute('class') ?? ''}`)) return true;
+  }
+  const label =
+    element.localName === 'input' ? ((element as HTMLInputElement).labels?.[0] ?? null) : null;
+  const words = [nameFor(element), label?.textContent ?? '', element.getAttribute('title') ?? ''];
+  return words.some((text) => HUMAN_CHECK_WORDS.test(text));
+}
+
 export interface FactsDeps {
   doc: Document;
   registry: ElementRegistry;
@@ -174,14 +215,40 @@ export function actionFacts({ doc, registry }: FactsDeps, action: PageAction): A
   if (element) {
     facts.target = describeElement(element);
     facts.name = nameFor(element);
+    if (isHumanCheck(element)) facts.humanCheck = true;
   }
 
   switch (action.type) {
     case 'click':
-      if (element) activationFacts(facts, element);
+      // A right click opens a menu; it doesn't press the element.
+      if (element && action.button !== 'right') activationFacts(facts, element);
       break;
+    case 'drag': {
+      const target =
+        action.to !== undefined
+          ? registry.resolve(action.to)
+          : action.toPoint
+            ? elementAt(doc, action.toPoint)
+            : null;
+      if (action.to !== undefined && !target) return null;
+      if (target && target !== 'frame') {
+        facts.drop = nameFor(target) || describeElement(target);
+        if (isHumanCheck(target)) facts.humanCheck = true;
+      } else {
+        facts.drop = '';
+      }
+      break;
+    }
     case 'type': {
-      const field = element ? editableIn(element) : null;
+      // With no ID, typing goes to whatever has focus.
+      const focused = element ? null : deepActiveElement(doc);
+      if (focused && focused !== doc.body) {
+        facts.target = describeElement(focused);
+        facts.name = nameFor(focused);
+        if (isHumanCheck(focused)) facts.humanCheck = true;
+      }
+      const into = element ?? focused;
+      const field = into ? editableIn(into) : null;
       if (field) {
         facts.field = fieldFacts(field);
         if (!facts.field.secret) {
@@ -198,6 +265,7 @@ export function actionFacts({ doc, registry }: FactsDeps, action: PageAction): A
       if (!element) {
         facts.target = describeElement(target);
         facts.name = nameFor(target);
+        if (isHumanCheck(target)) facts.humanCheck = true;
       }
       if (editableIn(target) === target) facts.field = fieldFacts(target);
       const effect = keyEffect(target, chord);
@@ -213,6 +281,8 @@ export function actionFacts({ doc, registry }: FactsDeps, action: PageAction): A
     }
     case 'select':
     case 'scroll':
+    case 'hover':
+    case 'upload':
       break;
   }
   return facts;

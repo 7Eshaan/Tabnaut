@@ -7,6 +7,7 @@
 import { type FormattedSnapshot, formatSnapshot } from '@/perception/format';
 import {
   type ElementRef,
+  type FramePlacement,
   type FrameResult,
   IdCounter,
   IdMap,
@@ -136,6 +137,8 @@ export class PageReader {
   /** The "working" frame each tab's page should show, and what it was last told. */
   #frame = new Map<number, FrameState>();
   #frameShown = new Map<number, FrameState>();
+  /** Where each tab's separately read frames sit, from its latest snapshot. */
+  #placements = new Map<number, Record<number, FramePlacement>>();
 
   #idsFor(tabId: number): IdMap {
     let ids = this.#ids.get(tabId);
@@ -168,9 +171,15 @@ export class PageReader {
     return this.#idsFor(tabId).idFor(ref);
   }
 
+  /** Where a tab's frames sit, by frame ID, as its latest snapshot placed them. */
+  placementsOf(tabId: number): Record<number, FramePlacement> {
+    return this.#placements.get(tabId) ?? {};
+  }
+
   /** Drops state for a closed tab. */
   forget(tabId: number): void {
     this.#ids.delete(tabId);
+    this.#placements.delete(tabId);
     this.#frame.delete(tabId);
     this.#frameShown.delete(tabId);
   }
@@ -290,6 +299,7 @@ export class PageReader {
       throw new PageReadError('no-access', 'Tabnaut couldn’t read the top of this page.');
     }
     const page = mergeFrames(frames, this.#idsFor(tabId));
+    this.#placements.set(tabId, page.placements);
     if (keepFrame) markOutside(page.nodes, keepFrame);
     return { page, formatted: formatSnapshot(page, budget), top };
   }

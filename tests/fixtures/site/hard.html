@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Project board</title>
+    <style>
+    body {
+      margin: 0;
+      font:
+        16px / 1.4 system-ui,
+        sans-serif;
+      min-height: 1600px;
+    }
+    h1 {
+      margin: 0;
+      padding: 16px 20px;
+      font-size: 24px;
+      height: 38px;
+    }
+    /* Drawn controls: only a screenshot shows what they are. */
+    #approvals {
+      position: absolute;
+      left: 20px;
+      top: 70px;
+      border: 1px solid #999;
+    }
+    main {
+      padding: 160px 20px 20px;
+    }
+    nav {
+      position: relative;
+      display: inline-block;
+    }
+    #account-menu {
+      position: absolute;
+      top: 100%;
+      left: 0;
+      margin: 0;
+      padding: 8px;
+      list-style: none;
+      background: #fff;
+      border: 1px solid #999;
+      min-width: 140px;
+    }
+    .board {
+      display: flex;
+      gap: 24px;
+      margin: 16px 0;
+    }
+    .column {
+      width: 220px;
+      min-height: 160px;
+      padding: 8px;
+      border: 1px solid #999;
+      background: #f6f6f6;
+    }
+    .card {
+      margin: 8px 0;
+      padding: 8px;
+      background: #fff;
+      border: 1px solid #bbb;
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+    }
+    .visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+    .upload {
+      display: inline-block;
+      padding: 6px 12px;
+      border: 1px solid #555;
+      cursor: pointer;
+    }
+    #context-menu {
+      position: fixed;
+      margin: 0;
+      padding: 6px;
+      list-style: none;
+      background: #fff;
+      border: 1px solid #999;
+    }
+    iframe {
+      display: block;
+      border: 1px solid #999;
+    }
+    </style>
+  </head>
+  <body>
+    <h1>Project board</h1>
+    <canvas id="approvals" width="360" height="60" aria-label="Approvals"></canvas>
+    <p id="canvas-status" role="status"></p>
+    <main>
+      <nav aria-label="Account">
+        <button type="button" id="account-button" aria-haspopup="true">Account</button>
+        <ul id="account-menu" hidden>
+          <li><a href="#billing" id="billing">Billing</a></li>
+          <li><a href="#profile">Profile</a></li>
+        </ul>
+      </nav>
+      <p id="menu-status" role="status"></p>
+
+      <h2>Results</h2>
+      <!-- Ignores script-made clicks, as some sites do. -->
+      <button type="button" id="load-more">Load more results</button>
+      <p id="load-status" role="status"></p>
+
+      <h2>Flights</h2>
+      <button type="button" id="search-flights">Search flights</button>
+      <div id="flights" aria-live="polite"></div>
+
+      <h2>Board</h2>
+      <section class="board" aria-label="Board">
+        <section class="column" id="todo" aria-label="To do">
+          <h3>To do</h3>
+          <!-- biome-ignore lint/a11y/useSemanticElements: a card from a drag library, which makes divs that act as buttons. -->
+          <div class="card" id="card-report" role="button" tabindex="0">Write report</div>
+          <div class="card" id="card-venue" draggable="true">Book venue</div>
+        </section>
+        <section class="column" id="done" aria-label="Done">
+          <h3>Done</h3>
+          <button type="button" class="add-card">Add a card to Done</button>
+        </section>
+      </section>
+      <p id="board-status" role="status"></p>
+
+      <h2>Drafts</h2>
+      <button type="button" id="delete-draft">Delete draft</button>
+      <p id="draft-status" role="status"></p>
+
+      <h2>Files</h2>
+      <!-- biome-ignore lint/a11y/useSemanticElements: a file name that opens on double-click, as in a file manager. -->
+      <span id="file-name" role="button" tabindex="0">Q3 plan.docx</span>
+      <p id="rename-status" role="status"></p>
+      <a href="#lake" id="photo-link">Lake at dawn</a>
+      <div id="context-menu" role="menu" hidden>
+        <div role="menuitem" tabindex="-1" id="copy-link">Copy link</div>
+      </div>
+      <p id="copy-status" role="status"></p>
+      <label class="upload" for="photo-file">Upload photo</label>
+      <input type="file" id="photo-file" class="visually-hidden">
+      <p id="upload-status" role="status"></p>
+
+      <h2>Trip</h2>
+      <!-- A click handler and nothing else: no role, no tabindex, no pointer cursor. -->
+      <div id="details-toggle">Show details</div>
+      <p id="details" role="status"></p>
+
+      <h2>Terms</h2>
+      <iframe id="terms" title="Terms" width="420" height="120"></iframe>
+    </main>
+    <script type="module" src="./hard.ts"></script>
+  </body>
+</html>

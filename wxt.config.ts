@@ -50,12 +50,12 @@ export default defineConfig({
       'tabs',
       // Names the "Tabnaut" group that holds the tabs a task opens.
       'tabGroups',
-      // Trusted input (Chrome only). Chrome can't grant `debugger` at runtime,
-      // so it's left out of store builds; build with TABNAUT_TRUSTED_INPUT=1
-      // to include it. E2E builds include it to test that code path.
-      ...(browser !== 'firefox' && (mode === 'e2e' || process.env.TABNAUT_TRUSTED_INPUT === '1')
-        ? ['debugger']
-        : []),
+      // Full control (Chrome only, ADR 0031): real input, the page's dialogs,
+      // network waits and screenshots, through the debugger. Chrome can't
+      // grant `debugger` at runtime, so it's asked for at install; Tabnaut
+      // attaches only to a running task's tabs. Firefox has no such API.
+      // Media builds record the README's pictures without Chrome's debugging bar.
+      ...(browser !== 'firefox' && mode !== 'media' ? ['debugger'] : []),
     ],
     optional_host_permissions: ['<all_urls>'],
     // E2E builds (`--mode e2e`, in .output/*-e2e) can read the local test

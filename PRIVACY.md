@@ -2,7 +2,8 @@
 
 **Effective:** 6 December 2026. Applies to Tabnaut 0.1.0 and later, in Chrome and Firefox. The
 parts on saved workflows and site tools apply from 0.2.0, the first release that has them, and
-the parts on plans, fill-in values and the journal from 0.4.0.
+the parts on plans, fill-in values and the journal from 0.4.0. The parts on full control,
+screenshots sent to the model, dialogs and uploads apply from the first release after 0.5.0.
 
 Tabnaut is a browser extension that carries out tasks on web pages using an AI model **you**
 choose. It has no server of its own and no accounts. Nobody behind Tabnaut can see what you do with
@@ -14,7 +15,10 @@ it.
 |---|---|---|
 | Your messages to Tabnaut (questions, tasks, answers to its questions) | When you send them | To the model provider you configured, to get a reply |
 | Content of web pages: the text, form fields, links and labels Tabnaut reads, and the titles and addresses of the task's tabs | Only on sites you've allowed, and only while answering you or working on a task you gave it | To the model provider you configured |
-| A screenshot of the page | Only if you ask for one in the panel's page inspector | Stays in the panel; it isn't sent anywhere |
+| A screenshot of the page in the panel's page inspector | Only if you ask for one there | Stays in the panel; it isn't sent anywhere |
+| A screenshot of the task's tab, taken by the model | Only during a task, with a model that can see images (or with *Screenshots* set to *On* in Settings), on sites you've allowed. In Firefox, only with access to all sites | To the model provider you configured, like page text. It shows whatever the tab shows. Turn it off with *Screenshots: Off* |
+| What a page's dialog says (`alert`, `confirm`, `prompt`) | When a page opens one during a task, in Chrome with full control | To the model provider you configured, like page text |
+| A file you upload | Only when a task asks and you pick the file in the panel | To that page's file field, as if you had chosen it there. Tabnaut tells the model only its name and size, never where it is on your computer, though the page may then show more of it (a preview, say), which the model reads like any page |
 | Your API key | When you enter it in Settings | Stored in the browser; sent only to the provider it belongs to, as that provider requires |
 | Settings (provider, model, address, prices, options) | When you change them | Stored in the browser; never sent anywhere |
 | Saved workflows: the request, the address it started on, and its steps, including the text it typed (except for steps marked *Ask each time*) and the names of the elements it used | When you choose *Save as workflow* | Stored in the browser; never sent anywhere. When you run one, it works like any task: the model provider sees it only if the model is needed to finish |
@@ -80,6 +84,7 @@ storage.
 | `tabs` | Know which tab you're on (to offer "Allow on this site") and list the tabs a task uses. |
 | `tabGroups` | Put the tabs a task opens into one group named *Tabnaut*, where the browser supports tab groups. |
 | `scripting` | Run the page reader on a site you've allowed, when a task needs it, and use the tools that site offers to agents. |
+| `debugger` (Chrome only) | Full control: real mouse and keyboard input, the page's dialogs, waiting for a step's network requests and screenshots, only in the tabs of a task that is running, on sites you've allowed. Tabnaut doesn't keep or send the addresses of those requests. Chrome shows a bar while it's in use; *Full control* in Settings turns it off. |
 | Site access (optional, per site) | Read and act on the pages you allow. Nothing is granted at install. You can allow all sites at once with a switch in Settings. A screenshot in the page inspector needs access to all sites, which it asks for first. |
 | Side panel / sidebar | Show Tabnaut next to the page. |
 

@@ -133,9 +133,8 @@ function testPanel(windowId: number | null = null, settings: Settings = defaultS
     windowId,
     browserName: 'chrome',
     reader: { reset } as unknown as PageReader,
-    actor: {} as PageActor,
+    actor: { release: async () => {} } as unknown as PageActor,
     siteTools: {} as SiteTools,
-    trustedInput: null,
     addReply: (reply) => {
       messages.push(reply);
       return reply;

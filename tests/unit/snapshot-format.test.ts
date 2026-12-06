@@ -21,6 +21,7 @@ function page(nodes: SnapNode[], extra: Partial<PageSnapshot> = {}): PageSnapsho
     nodes,
     frames: 1,
     unplacedFrames: 0,
+    placements: {},
     truncated: false,
     elapsedMs: 3,
     ...extra,

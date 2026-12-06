@@ -175,6 +175,10 @@ describe('mergeFrames', () => {
     expect(firstChild<ControlNode>(inner).name).toBe('Deep');
     expect(page.unplacedFrames).toBe(1);
     expect((page.nodes.at(-1) as FrameNode).url).toBe('https://ads.example/');
+    // Where each frame sits, for real input into it: its parent frame, and how to find it there.
+    expect(page.placements[1]).toMatchObject({ parent: 0, match: { url: 'https://b.example/' } });
+    expect(page.placements[2]).toMatchObject({ parent: 1, match: { url: 'https://c.example/' } });
+    expect(page.placements[3]).toBeUndefined();
   });
 
   it('needs the top frame', () => {

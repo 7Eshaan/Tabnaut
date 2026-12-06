@@ -11,6 +11,7 @@ import type { JournalSummary } from '@/journal/types';
 import { formatUsage } from '@/llm/pricing';
 import { PageActor } from '@/page/act-page';
 import { currentTab, panelWindowId, watchCurrentTab } from '@/page/current-tab';
+import { DebuggerControl, fullControlApi } from '@/page/full-control';
 import { PageReader } from '@/page/read-page';
 import {
   accessFor,
@@ -20,7 +21,7 @@ import {
   watchPermissions,
 } from '@/page/site-access';
 import { SiteTools } from '@/page/site-tools';
-import { DebuggerInput, debuggerApi } from '@/page/trusted-input';
+import { UPLOAD_LIMIT_BYTES, uploadOf } from '@/page/upload';
 import {
   idleView,
   type RunOptions,
@@ -104,9 +105,9 @@ let starting = false;
 let loaded: Promise<void> = Promise.resolve();
 
 const reader = new PageReader();
-const debuggerAccess = debuggerApi();
-const trustedInput = debuggerAccess ? new DebuggerInput(debuggerAccess) : null;
-const actor = new PageActor(reader, () => (settings.agent.trustedInput ? trustedInput : null));
+const debuggerAccess = fullControlApi();
+const fullControl = debuggerAccess ? new DebuggerControl(debuggerAccess) : null;
+const actor = new PageActor(reader, () => (settings.agent.fullControl ? fullControl : null));
 const siteTools = new SiteTools(reader);
 
 const resolved: ResolveResult = $derived(resolveProvider(settings));
@@ -125,7 +126,9 @@ const prompt: AgentPrompt | null = $derived(
       ? { kind: 'access', host: run.prompt.host, url: run.prompt.url }
       : run.prompt.kind === 'confirm'
         ? { kind: 'confirm', request: run.prompt.request }
-        : { kind: 'question', question: run.prompt.question },
+        : run.prompt.kind === 'file'
+          ? { kind: 'file', step: run.prompt.step, site: run.prompt.site }
+          : { kind: 'question', question: run.prompt.question },
 );
 const browserLabel = { chrome: 'Chrome', firefox: 'Firefox' } as const;
 /** The site the panel's tab is on, when it's a web page Tabnaut could work on. */
@@ -321,7 +324,6 @@ function panelFor(provider: ResolvedProvider): RunPanel {
     reader,
     actor,
     siteTools,
-    trustedInput,
     addReply: (reply) => {
       messages = [...messages, reply];
       return messages[messages.length - 1] as ChatMessage;
@@ -537,6 +539,24 @@ function answerConfirm(allowed: boolean) {
   request.resolve(allowed);
 }
 
+/** Hands the files the user chose to the task, as data (none larger than the upload limit). */
+async function answerFiles(files: File[] | null) {
+  if (run.prompt?.kind !== 'file') return;
+  const request = run.prompt;
+  run.prompt = null;
+  if (!files?.length) {
+    request.resolve(null);
+    return;
+  }
+  const total = files.reduce((sum, file) => sum + file.size, 0);
+  if (total > UPLOAD_LIMIT_BYTES) {
+    announcement = `Files over ${UPLOAD_LIMIT_BYTES / 1024 / 1024} MB can’t be uploaded by Tabnaut.`;
+    request.resolve(null);
+    return;
+  }
+  request.resolve(await Promise.all(files.map(uploadOf)));
+}
+
 function stop() {
   run.control?.stop();
 }
@@ -570,6 +590,7 @@ function onWindowKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape' || event.defaultPrevented || inspecting) return;
   if (run.prompt?.kind === 'confirm') answerConfirm(false);
   else if (run.prompt?.kind === 'access') denyForTask();
+  else if (run.prompt?.kind === 'file') void answerFiles(null);
   else if (busy) stop();
   else return;
   event.preventDefault();
@@ -596,6 +617,12 @@ const TOOL_ICONS: Record<string, IconName> = {
   read_page: 'eye',
   extract: 'eye',
   click: 'click',
+  click_at: 'click',
+  hover: 'click',
+  drag: 'hand',
+  upload_file: 'download',
+  answer_dialog: 'question',
+  screenshot: 'camera',
   type: 'type',
   select: 'list',
   scroll: 'scroll',
@@ -925,6 +952,7 @@ const OUTCOME_TAGS = {
         onallow={allowForTask}
         ondeny={denyForTask}
         onconfirm={answerConfirm}
+        onfiles={(files) => void answerFiles(files)}
       />
     {:else if interrupted}
       {@const card = interruptedCard(interrupted)}

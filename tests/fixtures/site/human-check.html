@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>One more step · Trailhead Library</title>
+  </head>
+  <body>
+    <!-- A check that the visitor is a person, which Tabnaut hands to the user. -->
+    <main>
+      <h1>One more step</h1>
+      <p>Before you see the catalogue, confirm that you're not a robot.</p>
+      <div class="challenge">
+        <input type="checkbox" id="not-robot">
+        <label for="not-robot">I'm not a robot</label>
+      </div>
+      <button type="button" id="continue" disabled>Continue</button>
+      <p id="status" role="status"></p>
+    </main>
+    <script>
+    const box = document.getElementById('not-robot');
+    const go = document.getElementById('continue');
+    box.addEventListener('change', () => {
+      go.disabled = !box.checked;
+      document.getElementById('status').textContent = box.checked ? 'Checked' : '';
+    });
+    go.addEventListener('click', () => {
+      document.getElementById('status').textContent = 'Welcome to the catalogue';
+    });
+    </script>
+  </body>
+</html>

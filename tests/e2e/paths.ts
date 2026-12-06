@@ -15,3 +15,8 @@ export function builtExtension(target: BuildTarget): string {
   }
   return path;
 }
+
+/** A file in tests/fixtures/upload, for tasks where the user picks a file to upload. */
+export function uploadPath(name: string): string {
+  return fileURLToPath(new URL(`../fixtures/upload/${name}`, import.meta.url));
+}

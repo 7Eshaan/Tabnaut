@@ -86,7 +86,7 @@ beta.addEventListener('click', () => {
 // Only real (trusted) clicks count here.
 $('trusted').addEventListener('click', (event) => {
   if (!event.isTrusted) return;
-  $('trusted-status').textContent = 'Verified: real click received';
+  $('trusted-status').textContent = 'Confirmed: real click received';
 });
 
 // Late content

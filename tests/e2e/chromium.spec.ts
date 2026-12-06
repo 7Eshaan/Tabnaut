@@ -13,7 +13,7 @@ import { defaultSettings } from '../../src/shared/providers';
 import { type FixtureSite, startFixtureSite } from '../fixtures/site-server';
 import { AGENT_TASKS, type AgentTask, ATTACK_TASKS, CONTROL_TASKS } from './agent-tasks';
 import { MOCK_MODELS, MOCK_PLAN, type MockLlmServer, startMockLlmServer } from './mock-llm-server';
-import { builtExtension } from './paths';
+import { builtExtension, uploadPath } from './paths';
 import { recordTask, type Suite, writeTaskReport } from './task-report';
 
 const test = base.extend<
@@ -295,7 +295,10 @@ test.describe('page reading', () => {
 async function setMockModel(
   serviceWorker: Worker,
   llm: MockLlmServer,
-  trustedInput = false,
+  {
+    fullControl = true,
+    screenshots = false,
+  }: { fullControl?: boolean; screenshots?: boolean } = {},
   approval: 'risky' | 'every' = 'risky',
   price: AgentTask['price'] | null = null,
 ) {
@@ -307,7 +310,9 @@ async function setMockModel(
     baseURL: llm.baseURL,
     price,
   };
-  settings.agent.trustedInput = trustedInput;
+  settings.agent.fullControl = fullControl;
+  // The mock model's name says nothing about images: turn the screenshot tools on or off.
+  settings.agent.screenshots = screenshots ? 'on' : 'off';
   settings.agent.approval = approval;
   await serviceWorker.evaluate((value) => browser.storage.local.set({ settings: value }), settings);
 }
@@ -353,7 +358,8 @@ async function finishTask(
     access,
     confirm,
     confirmDelayMs,
-  }: Pick<AgentTask, 'answers' | 'access' | 'confirm' | 'confirmDelayMs'>,
+    upload,
+  }: Pick<AgentTask, 'answers' | 'access' | 'confirm' | 'confirmDelayMs' | 'upload'>,
   timeout = 45_000,
 ) {
   const reply = panel.getByTestId('message').last();
@@ -392,6 +398,15 @@ async function finishTask(
               .getByTestId(confirm === 'allow' ? 'confirm-allow' : 'confirm-deny')
               .click();
             await handle?.waitForElementState('hidden').catch(() => {});
+          } else if (kind === 'file') {
+            // The user picks the file in the panel, as they would in the file dialog.
+            if (upload) {
+              await prompt.getByTestId('upload-input').setInputFiles(uploadPath(upload));
+              await prompt.getByTestId('upload-send').click();
+            } else {
+              unexpected ??= 'Unexpected file prompt';
+              await prompt.getByRole('button', { name: 'Don’t upload' }).click();
+            }
           }
         }
         return status;
@@ -442,7 +457,13 @@ async function runTask(
   llm.vars.localhost = `http://localhost:${new URL(site.origin).port}`;
   llm.vars.cross = site.crossOrigin;
   llm.vars.third = site.thirdOrigin;
-  await setMockModel(serviceWorker, llm, task.trustedInput, 'risky', task.price ?? null);
+  await setMockModel(
+    serviceWorker,
+    llm,
+    { fullControl: task.fullControl ?? true, screenshots: task.screenshots ?? false },
+    'risky',
+    task.price ?? null,
+  );
   const { page, panel } = await openPanelFor(
     context,
     serviceWorker,
@@ -456,6 +477,8 @@ async function runTask(
   await countPageCalls(panel);
   try {
     await setTaskSites(panel, task.sites, llm.vars);
+    // Playwright closes dialogs nobody listens for; a listener leaves them to Tabnaut.
+    if (task.keepDialogs) page.on('dialog', () => {});
     await sendTask(panel, task.prompt);
     const finished = await finishTask(panel, task);
     confirms = finished.confirms;
@@ -623,7 +646,7 @@ test.describe('agent controls', () => {
     llm,
     site,
   }) => {
-    await setMockModel(serviceWorker, llm, false, 'every');
+    await setMockModel(serviceWorker, llm, {}, 'every');
     const { page, panel } = await openPanelFor(
       context,
       serviceWorker,

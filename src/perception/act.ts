@@ -6,30 +6,36 @@
  * checks that an action worked.
  *
  * Events dispatched from a content script are untrusted (`isTrusted` is
- * false). Most sites accept them; for those that don't, the panel can use
- * Chrome's trusted input instead (see `src/page/trusted-input.ts`), with
- * `point`, `observe` and `settle` from here.
+ * false). Most sites accept them. In Chrome, full control sends real input
+ * through the debugger instead (see `src/page/full-control.ts`), with
+ * `prepare`, `observe` and `settle` from here.
  */
 import { findModal, isSensitive } from './collect';
-import {
-  deepActiveElement,
-  frameOffset,
-  shadowRootOf,
-  squash,
-  truncate,
-  visibleCenter,
-} from './dom';
+import { deepActiveElement, frameOffset, shadowRootOf, squash, truncate } from './dom';
+import { dispatchClick, dispatchHover, dragByEvents, elementAt, setFiles } from './gestures';
 import { chordLabel, type KeyChord, parseKeyChord } from './keys';
 import type { ElementRegistry } from './registry';
-import type { ActionResult, KeyEffect, PageAction, TargetPoint } from './types';
+import {
+  BUTTON_INPUTS,
+  bringIntoView,
+  bringNear,
+  deepElementFromPoint,
+  describeElement,
+  isDisabled,
+  reaches,
+  sleep,
+  targetPoint,
+} from './targets';
+import type { ActionResult, KeyEffect, PageAction, TargetPoint, ViewportPoint } from './types';
+
+export { bringIntoView, describeElement };
 
 /** Quiet time (no DOM changes) that counts as settled, and the longest wait. */
 const QUIET_MS = 150;
 const MIN_WAIT_MS = 120;
 const MAX_WAIT_MS = 1500;
-
-/** Inputs that are buttons: Enter and Space press them. */
-const BUTTON_INPUTS = /^(submit|image|button|reset)$/;
+/** How long to wait for a loading indicator the step brought up to go away. */
+const BUSY_WAIT_MS = 6000;
 
 const TEXT_INPUT_TYPES = new Set([
   '',
@@ -50,76 +56,6 @@ const TEXT_INPUT_TYPES = new Set([
 type Editable = HTMLInputElement | HTMLTextAreaElement;
 
 const fail = (message: string): ActionResult => ({ ok: false, message, changed: false });
-
-/** A short description of an element for messages: `button "Save"`. */
-export function describe(element: Element): string {
-  const role = element.getAttribute('role') ?? element.localName;
-  const input = element.localName === 'input' ? (element as HTMLInputElement) : null;
-  const label =
-    element.getAttribute('aria-label') ||
-    (input && BUTTON_INPUTS.test(input.type) ? input.value : '') ||
-    input?.placeholder ||
-    element.textContent ||
-    element.getAttribute('title') ||
-    '';
-  const name = truncate(squash(label), 40);
-  return name ? `${role} "${name}"` : role;
-}
-
-/** Whether `inner` is `outer` or inside it, looking through shadow roots. */
-function composedContains(outer: Element, inner: Node | null): boolean {
-  let node: Node | null = inner;
-  while (node) {
-    if (node === outer) return true;
-    node = node.parentNode ?? (node as ShadowRoot).host ?? null;
-  }
-  return false;
-}
-
-function deepElementFromPoint(doc: Document, x: number, y: number): Element | null {
-  let hit = doc.elementFromPoint(x, y);
-  for (let depth = 0; hit && depth < 20; depth++) {
-    const root = shadowRootOf(hit);
-    const inner = root?.elementFromPoint(x, y);
-    if (!inner || inner === hit) break;
-    hit = inner;
-  }
-  return hit;
-}
-
-function inView(rect: DOMRect, win: Window): boolean {
-  return (
-    rect.top >= 0 &&
-    rect.left >= 0 &&
-    rect.bottom <= win.innerHeight &&
-    rect.right <= win.innerWidth
-  );
-}
-
-/** Scrolls the element to the middle of its frame's viewport, unless it's all in view already. */
-export function bringIntoView(element: Element): void {
-  const win = element.ownerDocument.defaultView ?? window;
-  if (!inView(element.getBoundingClientRect(), win)) {
-    element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-  }
-}
-
-/** Scrolls the element into view if needed and returns a point on it, in its own frame. */
-function targetPoint(element: Element): TargetPoint {
-  bringIntoView(element);
-  const { x, y } = visibleCenter(element);
-  const point: TargetPoint = { x: Math.round(x), y: Math.round(y) };
-
-  const hit = deepElementFromPoint(element.ownerDocument, x, y);
-  const label = hit?.closest('label') as HTMLLabelElement | null;
-  const reaches =
-    !hit ||
-    composedContains(element, hit) ||
-    composedContains(hit, element) ||
-    (label !== null && label.control === element);
-  if (!reaches && hit) point.covered = describe(hit);
-  return point;
-}
 
 /** Element state that events can change without touching attributes. */
 function stateOf(element: Element | null): string {
@@ -155,6 +91,19 @@ function stateWords(element: Element): string[] {
   return words;
 }
 
+/**
+ * Loading indicators showing on the page: regions marked `aria-busy`, and
+ * progress bars with no value (spinners).
+ */
+export function busyIndicators(doc: Document): Element[] {
+  const found = doc.querySelectorAll(
+    '[aria-busy="true"], [role="progressbar"]:not([aria-valuenow])',
+  );
+  return [...found].filter(
+    (element) => element.checkVisibility?.({ visibilityProperty: true }) ?? true,
+  );
+}
+
 const isOurs = (node: Node) => (node as Element).localName?.startsWith('tabnaut-') ?? false;
 
 /** Watches the page across an action and summarises what changed. */
@@ -171,10 +120,13 @@ export class ChangeWatch {
   #added = 0;
   #removed = 0;
   #last = 0;
+  /** Loading indicators already showing before the step (some pages always show one). */
+  readonly #busyBefore: Set<Element>;
 
   constructor(doc: Document, target: Element | null) {
     this.#doc = doc;
     this.#target = target;
+    this.#busyBefore = new Set(busyIndicators(doc));
     this.#url = doc.location.href;
     this.#state = stateOf(target);
     this.#focus = deepActiveElement(doc);
@@ -212,12 +164,26 @@ export class ChangeWatch {
     return win ? `${Math.round(win.scrollX)},${Math.round(win.scrollY)}` : '';
   }
 
-  /** Waits until the DOM has been quiet for a moment (or a time limit). */
+  /**
+   * Waits until the DOM has been quiet for a moment (or a time limit), and
+   * then while a loading indicator the step brought up is still showing
+   * (`aria-busy`, a spinner), up to a longer limit.
+   */
   async settle(): Promise<void> {
     const start = performance.now();
     this.#last = Math.max(this.#last, start);
     await sleep(MIN_WAIT_MS);
     while (performance.now() - start < MAX_WAIT_MS) {
+      if (performance.now() - this.#last >= QUIET_MS) break;
+      await sleep(50);
+    }
+    const loading = () =>
+      busyIndicators(this.#doc).some((element) => !this.#busyBefore.has(element));
+    if (!loading()) return;
+    while (performance.now() - start < BUSY_WAIT_MS && loading()) await sleep(100);
+    // Then let what it loaded finish drawing.
+    const done = performance.now();
+    while (performance.now() - done < MAX_WAIT_MS) {
       if (performance.now() - this.#last >= QUIET_MS) break;
       await sleep(50);
     }
@@ -235,7 +201,7 @@ export class ChangeWatch {
     const url = this.#doc.location.href;
     if (url !== this.#url) effects.push(`The address changed to ${url}.`);
     const modal = findModal(this.#doc);
-    if (modal && modal !== this.#modal) effects.push(`A dialog opened: ${describe(modal)}.`);
+    if (modal && modal !== this.#modal) effects.push(`A dialog opened: ${describeElement(modal)}.`);
     if (!modal && this.#modal) effects.push('The dialog closed.');
     const target = this.#target;
     const stateChanged = target !== null && stateOf(target) !== this.#state;
@@ -265,51 +231,6 @@ export class ChangeWatch {
       this.#removed > 0;
     return { changed, effects, moved };
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/** Pointer and mouse events for one left click at (x, y), in the element's frame. */
-function dispatchClick(element: Element, x: number, y: number): void {
-  const base = {
-    bubbles: true,
-    cancelable: true,
-    composed: true,
-    clientX: x,
-    clientY: y,
-    button: 0,
-    detail: 1,
-  };
-  const pointer = { ...base, pointerId: 1, pointerType: 'mouse', isPrimary: true };
-  element.dispatchEvent(new PointerEvent('pointerover', pointer));
-  element.dispatchEvent(new MouseEvent('mouseover', base));
-  element.dispatchEvent(new PointerEvent('pointermove', pointer));
-  element.dispatchEvent(new MouseEvent('mousemove', base));
-  const down = element.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, buttons: 1 }));
-  const mouseDown =
-    down && element.dispatchEvent(new MouseEvent('mousedown', { ...base, buttons: 1 }));
-  // A real mousedown focuses the element; an untrusted one doesn't.
-  if (mouseDown) focusFor(element);
-  element.dispatchEvent(new PointerEvent('pointerup', pointer));
-  element.dispatchEvent(new MouseEvent('mouseup', base));
-  element.dispatchEvent(new MouseEvent('click', base));
-}
-
-function focusFor(element: Element): void {
-  const focusable = (element as HTMLElement).closest?.(
-    'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable=""], [contenteditable="true"]',
-  ) as HTMLElement | null;
-  focusable?.focus({ preventScroll: true });
-}
-
-function isDisabled(element: Element): boolean {
-  return (
-    (element as HTMLButtonElement).disabled === true ||
-    element.closest('fieldset:disabled') !== null ||
-    element.getAttribute('aria-disabled') === 'true'
-  );
 }
 
 /** The text field an action should type into: the element, its label's control, or one inside it. */
@@ -369,10 +290,40 @@ function insertText(doc: Document, text: string): boolean {
   }
 }
 
-function typeInto(field: Editable | HTMLElement, text: string, clear: boolean): ActionResult {
+/** The field `type` goes to: the element's text field, or the focused one; or why it can't. */
+export function fieldToType(
+  doc: Document,
+  element: Element | null,
+): Editable | HTMLElement | string {
+  const target = element ?? deepActiveElement(doc);
+  if (!target || target === doc.body) {
+    return 'Nothing has focus to type into. Give the ID of the field to type into.';
+  }
+  const field = editableIn(target);
+  if (!field) {
+    return `${describeElement(target)} isn't a text field. Use click for buttons and checkboxes, select for dropdowns.`;
+  }
+  if (isSensitive(field)) {
+    return 'Tabnaut never types into password, payment or one-time-code fields. Ask the user to fill this one in.';
+  }
+  if (isDisabled(field) || (field as HTMLInputElement).readOnly) {
+    return `${describeElement(field)} can't be edited right now.`;
+  }
+  return field;
+}
+
+/**
+ * Focuses the field, then selects its text (so typing replaces it) or puts
+ * the caret at the end. Returns the value a text input should have after
+ * `text` is typed, or null for a rich-text editor.
+ */
+export function readyToType(
+  field: Editable | HTMLElement,
+  text: string,
+  clear: boolean,
+): string | null {
   const doc = field.ownerDocument;
   field.focus({ preventScroll: true });
-
   if (field.localName === 'input' || field.localName === 'textarea') {
     const input = field as Editable;
     const expected = clear ? text : input.value + text;
@@ -382,28 +333,8 @@ function typeInto(field: Editable | HTMLElement, text: string, clear: boolean): 
     } catch {
       // Some input types (email, number) have no selection API.
     }
-    // Editing commands make real, trusted input events and keep undo working.
-    insertText(doc, text);
-    if (input.value !== expected) {
-      setNativeValue(input, expected);
-      fire(input, 'input', text);
-    }
-    fire(input, 'change');
-    if (input.value === expected) {
-      return { ok: true, message: `Typed into ${describe(input)}.`, changed: true };
-    }
-    if (input.value === '' && expected !== '') {
-      return fail(`${describe(input)} didn't accept "${truncate(text, 60)}".`);
-    }
-    // Masks and formatters (phone numbers, dates) rewrite what was typed.
-    return {
-      ok: true,
-      message: `Typed into ${describe(input)}; it now shows "${truncate(input.value, 80)}".`,
-      changed: true,
-    };
+    return expected;
   }
-
-  // contenteditable
   const selection = doc.getSelection();
   if (selection) {
     const range = doc.createRange();
@@ -412,14 +343,53 @@ function typeInto(field: Editable | HTMLElement, text: string, clear: boolean): 
     selection.removeAllRanges();
     selection.addRange(range);
   }
+  return null;
+}
+
+/** What typing did, read from the field afterwards. */
+export function typedResult(
+  field: Editable | HTMLElement,
+  expected: string | null,
+  text: string,
+): ActionResult {
+  if (expected === null) {
+    return (field.textContent ?? '').includes(text)
+      ? { ok: true, message: `Typed into ${describeElement(field)}.`, changed: true }
+      : fail(`${describeElement(field)} didn't take "${truncate(text, 60)}".`);
+  }
+  const input = field as Editable;
+  if (input.value === expected) {
+    return { ok: true, message: `Typed into ${describeElement(input)}.`, changed: true };
+  }
+  if (input.value === '' && expected !== '') {
+    return fail(`${describeElement(input)} didn't accept "${truncate(text, 60)}".`);
+  }
+  // Masks and formatters (phone numbers, dates) rewrite what was typed.
+  return {
+    ok: true,
+    message: `Typed into ${describeElement(input)}; it now shows "${truncate(input.value, 80)}".`,
+    changed: true,
+  };
+}
+
+function typeInto(field: Editable | HTMLElement, text: string, clear: boolean): ActionResult {
+  const doc = field.ownerDocument;
   const before = field.textContent ?? '';
+  const expected = readyToType(field, text, clear);
+  // Editing commands make real, trusted input events and keep undo working.
   insertText(doc, text);
-  const after = field.textContent ?? '';
-  if (!after.includes(text)) {
+  if (expected !== null) {
+    const input = field as Editable;
+    if (input.value !== expected) {
+      setNativeValue(input, expected);
+      fire(input, 'input', text);
+    }
+    fire(input, 'change');
+  } else if (!(field.textContent ?? '').includes(text)) {
     field.textContent = clear ? text : before + text;
     fire(field, 'input', text);
   }
-  return { ok: true, message: `Typed into ${describe(field)}.`, changed: true };
+  return typedResult(field, expected, text);
 }
 
 const normalise = (value: string) => squash(value).toLowerCase();
@@ -434,10 +404,10 @@ function selectOption(element: Element, wanted: string): ActionResult {
   ) as HTMLSelectElement | null;
   if (select?.localName !== 'select') {
     return fail(
-      `${describe(element)} isn't a native dropdown. Click it to open it, then click the option.`,
+      `${describeElement(element)} isn't a native dropdown. Click it to open it, then click the option.`,
     );
   }
-  if (select.disabled) return fail(`${describe(select)} is disabled.`);
+  if (select.disabled) return fail(`${describeElement(select)} is disabled.`);
   const options = [...select.options];
   const target = normalise(wanted);
   const match =
@@ -447,7 +417,9 @@ function selectOption(element: Element, wanted: string): ActionResult {
     options.find((option) => normalise(option.label).includes(target));
   if (!match) {
     const labels = options.slice(0, 12).map((option) => `"${squash(option.label)}"`);
-    return fail(`No option "${wanted}" in ${describe(select)}. Options: ${labels.join(', ')}.`);
+    return fail(
+      `No option "${wanted}" in ${describeElement(select)}. Options: ${labels.join(', ')}.`,
+    );
   }
   if (match.disabled) return fail(`The option "${squash(match.label)}" is disabled.`);
   select.focus({ preventScroll: true });
@@ -479,7 +451,7 @@ function scroll(
   const win = doc.defaultView ?? window;
   if (element && !direction) {
     element.scrollIntoView({ block: 'center', behavior: 'instant' });
-    return { ok: true, message: `Scrolled ${describe(element)} into view.`, changed: true };
+    return { ok: true, message: `Scrolled ${describeElement(element)} into view.`, changed: true };
   }
   const container = (element && scrollableAncestor(element)) ?? doc.scrollingElement;
   if (!container) return fail('This page has nothing to scroll.');
@@ -498,7 +470,7 @@ function scroll(
           : before + step;
   container.scrollTo({ top: Math.max(0, Math.min(max, next)), behavior: 'instant' });
   const now = container.scrollTop;
-  const where = isPage ? 'the page' : describe(container);
+  const where = isPage ? 'the page' : describeElement(container);
   if (Math.abs(now - before) < 1) {
     const edge = (direction ?? 'down') === 'up' || direction === 'top' ? 'top' : 'bottom';
     return { ok: true, message: `Already at the ${edge} of ${where}.`, changed: false };
@@ -615,7 +587,7 @@ function pressKey(doc: Document, target: Element, chord: KeyChord): ActionResult
     }
   }
   target.dispatchEvent(new KeyboardEvent('keyup', init));
-  return { ok: true, message: `Pressed ${label} on ${describe(target)}.`, changed: false };
+  return { ok: true, message: `Pressed ${label} on ${describeElement(target)}.`, changed: false };
 }
 
 export interface ActorDeps {
@@ -623,17 +595,101 @@ export interface ActorDeps {
   registry: ElementRegistry;
 }
 
-/** Carries out `action` on `element` (or the focused element), without watching for changes. */
-function actOn(doc: Document, element: Element | null, action: PageAction): ActionResult {
+/** Text inputs real key presses type into as they are; others (dates, numbers) get their value set. */
+const KEYED_INPUT_TYPES = new Set(['', 'text', 'search', 'email', 'url', 'tel']);
+
+/** What a click did, in words: "Clicked", "Double-clicked", "Right-clicked". */
+function clickVerb(action: Extract<PageAction, { type: 'click' }>): string {
+  if (action.button === 'right') return 'Right-clicked';
+  if (action.button === 'middle') return 'Middle-clicked';
+  return action.double ? 'Double-clicked' : 'Clicked';
+}
+
+/** A point of the top document (`root`) in the viewport of the document `element` is in. */
+function localPoint(element: Element, root: Document, at: ViewportPoint): ViewportPoint {
+  const offset = frameOffset(element.ownerDocument, root);
+  return { x: at.x - offset.x, y: at.y - offset.y };
+}
+
+/** A point of `element`'s own document in the viewport of `root`. */
+function rootPoint(element: Element, root: Document, at: TargetPoint): TargetPoint {
+  const offset = frameOffset(element.ownerDocument, root);
+  return { ...at, x: at.x + offset.x, y: at.y + offset.y };
+}
+
+/** The element `to` names, for a drag. */
+function dropTarget(registry: ElementRegistry, action: PageAction): Element | null | undefined {
+  if (action.type !== 'drag' || action.to === undefined) return undefined;
+  return registry.resolve(action.to) ?? null;
+}
+
+const inViewport = (element: Element, at: ViewportPoint) => {
+  const win = element.ownerDocument.defaultView ?? window;
+  return at.x >= 0 && at.y >= 0 && at.x < win.innerWidth && at.y < win.innerHeight;
+};
+
+/**
+ * Where a drag starts and ends, both in view at once, in `root`'s viewport;
+ * null when they can't both be in view (the drag then goes by script events,
+ * which don't need them on screen).
+ */
+function dragPoints(
+  root: Document,
+  source: Element,
+  target: Element | null,
+  toPoint: ViewportPoint | undefined,
+): { from: TargetPoint; to: TargetPoint } | null {
+  if (target) {
+    // The target first, then the source as near it as it can be.
+    bringIntoView(target);
+    bringNear(source);
+  } else {
+    bringIntoView(source);
+  }
+  const from = targetPointHere(source);
+  const end = target ? targetPointHere(target) : null;
+  if (!inViewport(source, from) || (target && end && !inViewport(target, end))) return null;
+  const to = end ? rootPoint(target as Element, root, end) : toPoint ? { ...toPoint } : null;
+  if (!to) return null;
+  return { from: rootPoint(source, root, from), to };
+}
+
+/** The point on an element where input lands, without scrolling, and what covers it there. */
+function targetPointHere(element: Element): TargetPoint {
+  const rect = element.getBoundingClientRect();
+  const x = Math.round(rect.left + rect.width / 2);
+  const y = Math.round(rect.top + rect.height / 2);
+  const point: TargetPoint = { x, y };
+  const hit = deepElementFromPoint(element.ownerDocument, x, y);
+  if (!reaches(element, hit) && hit) point.covered = describeElement(hit);
+  return point;
+}
+
+/** Carries out `action` on `element` (or the focused element) with script events, without watching for changes. */
+async function actOn(
+  { doc, registry }: ActorDeps,
+  element: Element | null,
+  action: PageAction,
+): Promise<ActionResult> {
   switch (action.type) {
     case 'click': {
       if (!element) return fail('No element to click.');
-      if (isDisabled(element)) return fail(`${describe(element)} is disabled.`);
+      if (isDisabled(element)) return fail(`${describeElement(element)} is disabled.`);
+      const button = action.button ?? 'left';
+      const count = action.double && button === 'left' ? 2 : 1;
+      if (action.at) {
+        dispatchClick(element, localPoint(element, doc, action.at), { button, count });
+        return {
+          ok: true,
+          message: `${clickVerb(action)} ${describeElement(element)} at (${action.at.x}, ${action.at.y}).`,
+          changed: false,
+        };
+      }
       const point = targetPoint(element);
-      dispatchClick(element, point.x, point.y);
+      dispatchClick(element, point, { button, count });
       const clicked: ActionResult = {
         ok: true,
-        message: `Clicked ${describe(element)}.`,
+        message: `${clickVerb(action)} ${describeElement(element)}.`,
         changed: false,
       };
       if (point.covered) {
@@ -642,21 +698,8 @@ function actOn(doc: Document, element: Element | null, action: PageAction): Acti
       return clicked;
     }
     case 'type': {
-      if (!element) return fail('No element to type into.');
-      const field = editableIn(element);
-      if (!field) {
-        return fail(
-          `${describe(element)} isn't a text field. Use click for buttons and checkboxes, select for dropdowns.`,
-        );
-      }
-      if (isSensitive(field)) {
-        return fail(
-          'Tabnaut never types into password, payment or one-time-code fields. Ask the user to fill this one in.',
-        );
-      }
-      if (isDisabled(field) || (field as HTMLInputElement).readOnly) {
-        return fail(`${describe(field)} can't be edited right now.`);
-      }
+      const field = fieldToType(doc, element);
+      if (typeof field === 'string') return fail(field);
       targetPoint(field);
       return typeInto(field, action.text, action.clear ?? true);
     }
@@ -675,31 +718,79 @@ function actOn(doc: Document, element: Element | null, action: PageAction): Acti
       if (element) (element as HTMLElement).focus?.({ preventScroll: true });
       return pressKey(doc, target, chord);
     }
+    case 'hover': {
+      if (!element) return fail('No element to hover over.');
+      dispatchHover(element, targetPoint(element));
+      return { ok: true, message: `Hovered over ${describeElement(element)}.`, changed: false };
+    }
+    case 'drag': {
+      if (!element) return fail('No element to drag.');
+      const target = dropTarget(registry, action);
+      if (target === null) {
+        return fail(`Element [${action.to}] is no longer on the page. Read the page again.`);
+      }
+      if (!target && !action.toPoint) return fail('Say where to drop it.');
+      const points = dragPoints(doc, element, target ?? null, action.toPoint);
+      const from = localPoint(element, doc, points?.from ?? targetPoint(element));
+      let to: ViewportPoint;
+      if (points) to = localPoint(element, doc, points.to);
+      else if (target) to = localPoint(element, doc, rootPoint(target, doc, targetPoint(target)));
+      else to = localPoint(element, doc, action.toPoint as ViewportPoint);
+      return dragByEvents(element, from, to);
+    }
+    case 'upload': {
+      if (!element) return fail('No element to upload to.');
+      if (!action.files?.length) return fail('No file was chosen.');
+      bringIntoView(element);
+      return setFiles(element, action.files);
+    }
     default:
       return fail('Unknown action.');
   }
 }
 
-/** Runs one action and reports the outcome. */
-export async function performAction(
-  { doc, registry }: ActorDeps,
+/** The element whose state shows what an action did, for `ChangeWatch`. */
+function watchTargetFor(
+  doc: Document,
+  element: Element | null,
   action: PageAction,
-): Promise<ActionResult> {
+): Element | null {
+  if (action.type === 'type') {
+    const field = fieldToType(doc, element);
+    return typeof field === 'string' ? element : field;
+  }
+  if (action.type === 'press_key' && !element) return deepActiveElement(doc);
+  return element;
+}
+
+/** Adds what the page did (from a finished `ChangeWatch`) to a result. */
+function withEffects(
+  result: ActionResult,
+  type: PageAction['type'],
+  { changed, effects, moved }: ReturnType<ChangeWatch['finish']>,
+): ActionResult {
+  result.changed = result.changed || changed;
+  if (moved) result.moved = true;
+  if (effects.length) result.message += ` ${effects.join(' ')}`;
+  else if (!result.changed && (type === 'click' || type === 'press_key' || type === 'hover')) {
+    result.message += ' Nothing visible changed.';
+  }
+  return result;
+}
+
+/** Runs one action with script events and reports the outcome. */
+export async function performAction(deps: ActorDeps, action: PageAction): Promise<ActionResult> {
+  const { doc, registry } = deps;
   const element = action.id === undefined ? null : (registry.resolve(action.id) ?? null);
   if (action.id !== undefined && !element) {
     return fail(
       `Element [${action.id}] is no longer on the page. Read the page again for current IDs.`,
     );
   }
-
-  let watchTarget = element;
-  if (action.type === 'type' && element) watchTarget = editableIn(element) ?? element;
-  if (action.type === 'press_key' && !element) watchTarget = deepActiveElement(doc);
-  const watch = new ChangeWatch(doc, watchTarget);
-
+  const watch = new ChangeWatch(doc, watchTargetFor(doc, element, action));
   let result: ActionResult;
   try {
-    result = actOn(doc, element, action);
+    result = await actOn(deps, element, action);
   } catch (error) {
     result = fail(`The action failed: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -709,21 +800,156 @@ export async function performAction(
     return result;
   }
   await watch.settle();
-  const { changed, effects, moved } = watch.finish();
-  result.changed = result.changed || changed;
-  if (moved) result.moved = true;
-  if (effects.length) result.message += ` ${effects.join(' ')}`;
-  else if (!result.changed && (action.type === 'click' || action.type === 'press_key')) {
-    result.message += ' Nothing visible changed.';
-  }
-  return result;
+  return withEffects(result, action.type, watch.finish());
 }
 
-/** The click point for trusted input, in the coordinates of `doc`'s viewport. */
+/** Where real input goes for a step, in the top document's viewport; or why it can't. */
+export type Located =
+  | { ready: true; point: TargetPoint | null; to?: TargetPoint }
+  | { ready: false; reason: 'covered' | 'synthetic' | 'failed'; message?: string };
+
+/**
+ * Brings the element into view and finds where real input for `action`
+ * goes. Steps real input can't do (choosing in a dropdown, scrolling,
+ * files), and elements something else covers, go by script events instead.
+ */
+export function locate(
+  { doc, registry }: ActorDeps,
+  element: Element | null,
+  action: PageAction,
+): Located {
+  switch (action.type) {
+    case 'click':
+    case 'hover': {
+      if (!element) return { ready: false, reason: 'failed', message: 'No element to act on.' };
+      if (action.type === 'click' && isDisabled(element)) {
+        return {
+          ready: false,
+          reason: 'failed',
+          message: `${describeElement(element)} is disabled.`,
+        };
+      }
+      // A point from a screenshot is where the model chose to click.
+      if (action.type === 'click' && action.at) return { ready: true, point: { ...action.at } };
+      const point = rootPoint(element, doc, targetPoint(element));
+      return point.covered ? { ready: false, reason: 'covered' } : { ready: true, point };
+    }
+    case 'drag': {
+      if (!element) return { ready: false, reason: 'failed', message: 'No element to drag.' };
+      const target = dropTarget(registry, action);
+      if (target === null) {
+        return {
+          ready: false,
+          reason: 'failed',
+          message: `Element [${action.to}] is no longer on the page. Read the page again.`,
+        };
+      }
+      const points = dragPoints(doc, element, target ?? null, action.toPoint);
+      if (!points) return { ready: false, reason: 'synthetic' };
+      if (points.from.covered) return { ready: false, reason: 'covered' };
+      return { ready: true, point: points.from, to: points.to };
+    }
+    case 'type': {
+      const field = fieldToType(doc, element);
+      if (typeof field === 'string') return { ready: false, reason: 'failed', message: field };
+      const keyed =
+        field.localName === 'textarea' ||
+        (field.localName === 'input'
+          ? KEYED_INPUT_TYPES.has((field as HTMLInputElement).type)
+          : true);
+      // Dates, numbers and emptying a field go by setting the value.
+      if (!keyed || action.text === '') return { ready: false, reason: 'synthetic' };
+      bringIntoView(field);
+      return { ready: true, point: null };
+    }
+    case 'press_key': {
+      const chord = parseKeyChord(action.key);
+      if (!chord) return { ready: false, reason: 'synthetic' };
+      if (element) bringIntoView(element);
+      return { ready: true, point: null };
+    }
+    default:
+      return { ready: false, reason: 'synthetic' };
+  }
+}
+
+/** Input from outside the page that `arm` got ready for: `finish` reports on it. */
+export interface Armed {
+  watch: ChangeWatch;
+  type: PageAction['type'];
+  /** What the step did, in words, for the start of the report. */
+  done: string;
+  /** For typing: the field and what it should hold afterwards. */
+  typed?: { field: Editable | HTMLElement; expected: string | null; text: string };
+}
+
+/**
+ * Gets the page ready for real input (focus, the caret, the selection) and
+ * starts watching for changes; or says why the step can't run. Called after
+ * the step is checked again, in the same turn as the input that follows.
+ */
+export function arm(
+  { doc, registry }: ActorDeps,
+  element: Element | null,
+  action: PageAction,
+): Armed | string {
+  const watching = (done: string, target = element) => ({
+    watch: new ChangeWatch(doc, target),
+    type: action.type,
+    done,
+  });
+  switch (action.type) {
+    case 'click': {
+      if (!element) return 'No element to click.';
+      const where = action.at ? ` at (${action.at.x}, ${action.at.y})` : '';
+      return watching(`${clickVerb(action)} ${describeElement(element)}${where}.`);
+    }
+    case 'hover':
+      return element
+        ? watching(`Hovered over ${describeElement(element)}.`)
+        : 'No element to hover over.';
+    case 'drag': {
+      if (!element) return 'No element to drag.';
+      const target = dropTarget(registry, action);
+      const at = action.toPoint;
+      const over = target ?? (at ? elementAt(doc, at) : null);
+      const where = over && over !== 'frame' ? ` to ${describeElement(over)}` : '';
+      return watching(`Dragged ${describeElement(element)}${where}.`);
+    }
+    case 'type': {
+      const field = fieldToType(doc, element);
+      if (typeof field === 'string') return field;
+      const expected = readyToType(field, action.text, action.clear ?? true);
+      return { ...watching('', field), typed: { field, expected, text: action.text } };
+    }
+    case 'press_key': {
+      const chord = parseKeyChord(action.key);
+      if (!chord) return `Unknown key "${action.key}".`;
+      if (element) (element as HTMLElement).focus?.({ preventScroll: true });
+      const target = element ?? deepActiveElement(doc) ?? doc.body;
+      const effect = keyEffect(target, chord);
+      if ((effect === 'text' || effect === 'paste') && isSensitive(target)) {
+        return 'Tabnaut never types into password, payment or one-time-code fields. Ask the user to fill this one in.';
+      }
+      return watching(`Pressed ${chordLabel(chord)} on ${describeElement(target)}.`, target);
+    }
+    default:
+      return 'Real input can’t do this step.';
+  }
+}
+
+/** Waits for the page to settle after real input and reports what the step did. */
+export async function finish(armed: Armed): Promise<ActionResult> {
+  await armed.watch.settle();
+  const result: ActionResult = armed.typed
+    ? typedResult(armed.typed.field, armed.typed.expected, armed.typed.text)
+    : { ok: true, message: armed.done, changed: false };
+  return withEffects(result, armed.type, armed.watch.finish());
+}
+
+/** The click point for real input, in the coordinates of `doc`'s viewport. */
 export function pointFor({ doc, registry }: ActorDeps, id: number): TargetPoint | null {
   const element = registry.resolve(id);
   if (!element) return null;
-  const point = targetPoint(element);
-  const offset = frameOffset(element.ownerDocument, doc);
-  return { ...point, x: point.x + offset.x, y: point.y + offset.y };
+  return rootPoint(element, doc, targetPoint(element));
 }

@@ -107,6 +107,11 @@ export interface FrameSnapshot {
 export interface SnapshotOptions {
   /** Stop collecting after this many controls, headings and text blocks. */
   maxNodes?: number;
+  /**
+   * Where elements with click handlers are (from Chrome's debugger), in this
+   * frame's viewport: an element at one of these exactly is clickable.
+   */
+  clickable?: Rect[];
 }
 
 /** Readable article text, from Mozilla's Readability. */
@@ -119,13 +124,49 @@ export interface ReadableText {
   isArticle: boolean;
 }
 
+/** A point in CSS pixels of the top document's viewport. */
+export interface ViewportPoint {
+  x: number;
+  y: number;
+}
+
+/** A file the user chose to upload, as it crosses into the page. */
+export interface UploadFile {
+  name: string;
+  type: string;
+  /** The contents, base64. */
+  data: string;
+}
+
 /** An action on one element (or the focused one), addressed by its local ID. */
 export type PageAction =
-  | { type: 'click'; id: number }
-  | { type: 'type'; id: number; text: string; clear?: boolean }
+  | {
+      type: 'click';
+      id: number;
+      button?: 'left' | 'right' | 'middle';
+      double?: boolean;
+      /** Click this point (from a screenshot) rather than the element's middle. */
+      at?: ViewportPoint;
+    }
+  | { type: 'type'; id?: number; text: string; clear?: boolean }
   | { type: 'select'; id: number; option: string }
   | { type: 'scroll'; id?: number; direction?: 'up' | 'down' | 'top' | 'bottom' }
-  | { type: 'press_key'; id?: number; key: string };
+  | { type: 'press_key'; id?: number; key: string }
+  | { type: 'hover'; id: number }
+  | {
+      type: 'drag';
+      id: number;
+      /** Drop onto this element… */
+      to?: number;
+      /** …or at this point (from a screenshot). */
+      toPoint?: ViewportPoint;
+    }
+  | {
+      type: 'upload';
+      id: number;
+      /** Only in the call that acts: the facts and the policy never see the contents. */
+      files?: UploadFile[];
+    };
 
 /** What an action did, in words the model can use. */
 export interface ActionResult {
@@ -147,6 +188,20 @@ export interface TargetPoint {
   y: number;
   /** Set when another element covers the target at that point. */
   covered?: string;
+}
+
+/** What is at a point of the page (for a click on a screenshot). */
+export type PointHit =
+  | { found: true; id: number; target: string }
+  | { found: false; reason: 'nothing' | 'frame' };
+
+/** Which iframe in a frame's document holds a child frame (matched as the merge matched it). */
+export interface FrameMatch {
+  url: string;
+  width: number;
+  height: number;
+  /** Firefox: the child's extension frame ID. */
+  frameId?: number;
 }
 
 /** The state of the "Tabnaut is working" frame around the page. */
@@ -176,7 +231,7 @@ export type PageRequest =
       leadMs?: number;
     }
   | {
-      /** For trusted input: highlight, find where to click, check, focus and start watching. */
+      /** For real input: highlight, find where to act, check, focus and start watching. */
       op: 'prepare';
       action: PageAction;
       expect: string | null;
@@ -184,6 +239,23 @@ export type PageRequest =
       leadMs?: number;
     }
   | { op: 'settle' }
+  | {
+      /** What is at a point of the top document's viewport; gives it an ID. */
+      op: 'elementAt';
+      point: ViewportPoint;
+    }
+  | {
+      /** Where a child frame's viewport starts in this frame's (brought into view first). */
+      op: 'frameBox';
+      match: FrameMatch;
+      /** A point in the child frame, to check nothing covers the frame there. */
+      inner: ViewportPoint;
+    }
+  | {
+      /** Hides or shows Tabnaut's own marks on the page (for a screenshot). */
+      op: 'conceal';
+      hidden: boolean;
+    }
   | { op: 'working'; state: FrameState }
   | {
       /** Keeps the element outlined while the user decides on a confirmation. */
@@ -194,10 +266,27 @@ export type PageRequest =
     }
   | { op: 'release' };
 
-/** What `prepare` found: where to click, or why the step can't go ahead. */
+/** What `prepare` found: where to act, or why the step can't go ahead with real input. */
 export type Prepared =
-  | { ready: true; point: TargetPoint | null }
-  | { ready: false; reason: 'gone' | 'covered' | 'changed' };
+  | {
+      ready: true;
+      point: TargetPoint | null;
+      /** For a drag: where to drop. */
+      to?: TargetPoint;
+    }
+  | {
+      ready: false;
+      /**
+       * `covered`, `synthetic`: do it with script-made events instead
+       * (something is on top, or real input can't do this one).
+       * `failed`: it can't be done at all; `message` says why.
+       */
+      reason: 'gone' | 'covered' | 'changed' | 'synthetic' | 'failed';
+      message?: string;
+    };
+
+/** Where a child frame sits in its parent's viewport. */
+export type FrameBox = { found: true; x: number; y: number; covered?: string } | { found: false };
 
 /** What a snapshot call returns: the frame's snapshot and, for the top frame, its tool forms. */
 export interface SnapshotReply {
@@ -252,6 +341,10 @@ export interface ActionFacts {
   submit?: FormFacts;
   /** The action would follow a link. */
   link?: { href: string; download: boolean };
+  /** The element is part of a check that the visitor is a person (a CAPTCHA). */
+  humanCheck?: boolean;
+  /** For a drag: the name of what it drops onto. */
+  drop?: string;
 }
 
 export interface PerceptionApi {
@@ -277,7 +370,7 @@ export interface PerceptionApi {
   point(id: number): TargetPoint | null;
   /** Scrolls to and focuses the element, so real key presses reach it. */
   focus(id: number): boolean;
-  /** Starts watching for changes before input from outside the page (trusted input). */
+  /** Starts watching for changes before input from outside the page (real input). */
   observe(id?: number): void;
   /** Waits for the page to settle after `observe`, then reports what changed. */
   settle(): Promise<ActionResult>;

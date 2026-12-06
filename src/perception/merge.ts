@@ -2,7 +2,7 @@
  * Joins the snapshots from a tab's frames into one page, with IDs that are
  * unique across frames and stable across snapshots. Runs in the panel.
  */
-import type { FrameNode, FrameSnapshot, Rect, SnapNode, Viewport } from './types';
+import type { FrameMatch, FrameNode, FrameSnapshot, Rect, SnapNode, Viewport } from './types';
 
 /** Where a global ID points: an element in one frame's document. */
 export interface ElementRef {
@@ -61,6 +61,12 @@ export interface FrameResult {
   snapshot: FrameSnapshot;
 }
 
+/** Where a frame read on its own sits: the frame whose document holds its iframe, and how to find it there. */
+export interface FramePlacement {
+  parent: number;
+  match: FrameMatch;
+}
+
 export interface PageSnapshot {
   url: string;
   title: string;
@@ -71,9 +77,14 @@ export interface PageSnapshot {
   frames: number;
   /** Cross-origin frames whose place in the page couldn't be found; listed at the end. */
   unplacedFrames: number;
+  /** Where each frame read on its own sits, by frame ID (for real input into it). */
+  placements: Record<number, FramePlacement>;
   truncated: boolean;
   elapsedMs: number;
 }
+
+/** The frame each copied frame node was read from. */
+const ownerOf = new WeakMap<FrameNode, number>();
 
 /** Copies nodes with page-wide IDs and rects shifted into top-frame coordinates. */
 function relabel(
@@ -98,6 +109,7 @@ function relabel(
         return { ...node, children: relabel(node.children, frameId, documentKey, ids, dx, dy) };
       case 'frame': {
         const copy: FrameNode = { ...node, rect: shift(node.rect) };
+        ownerOf.set(copy, frameId);
         if (node.children) {
           copy.children = relabel(node.children, frameId, documentKey, ids, dx, dy);
         }
@@ -156,6 +168,7 @@ function finish(
   ids: IdMap,
 ): PageSnapshot {
   const pending = results.filter((result) => result !== top);
+  const placements: Record<number, FramePlacement> = {};
   // Place child frames breadth-first; placed frames may contain more frames.
   let placedSome = true;
   while (pending.length > 0 && placedSome) {
@@ -166,6 +179,15 @@ function finish(
       if (!match) continue;
       pending.splice(pending.indexOf(match), 1);
       const { snapshot, frameId } = match;
+      placements[frameId] = {
+        parent: ownerOf.get(node) ?? 0,
+        match: {
+          url: node.url,
+          width: node.rect.width,
+          height: node.rect.height,
+          ...(node.frameId !== undefined ? { frameId: node.frameId } : {}),
+        },
+      };
       node.children = relabel(
         snapshot.nodes,
         frameId,
@@ -193,6 +215,7 @@ function finish(
     nodes,
     frames: results.length,
     unplacedFrames: pending.length,
+    placements,
     truncated: results.some((result) => result.snapshot.truncated),
     elapsedMs: Math.max(...results.map((result) => result.snapshot.elapsedMs)),
   };

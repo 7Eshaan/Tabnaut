@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Terms</title>
+  </head>
+  <body>
+    <!-- Served from the second origin: a cross-site frame that only takes real clicks. -->
+    <p>By continuing you agree to the booking terms.</p>
+    <button type="button" id="accept">Accept terms</button>
+    <p id="status" role="status"></p>
+    <script>
+    document.getElementById('accept').addEventListener('click', (event) => {
+      if (!event.isTrusted) return;
+      document.getElementById('status').textContent = 'Terms accepted';
+    });
+    </script>
+  </body>
+</html>

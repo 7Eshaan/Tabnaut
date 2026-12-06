@@ -55,6 +55,18 @@ export function riskFromName(name: string): { kind: RiskKind; reason: string } |
   return null;
 }
 
+/** Places a drag can drop things into that delete them. */
+const DELETES_ON_DROP = /\b(trash|bin|recycle|deleted items|junk)\b/i;
+
+/** The risk of dropping something onto a target with this name ("Trash", "Delete"). */
+export function dropRisk(name: string): { kind: RiskKind; reason: string } | null {
+  const named = riskFromName(name);
+  if (named) return { kind: named.kind, reason: `It drops onto “${name}”. ${named.reason}` };
+  return DELETES_ON_DROP.test(name)
+    ? { kind: 'delete', reason: `It drops onto “${name}”, which looks like it deletes things.` }
+    : null;
+}
+
 /** The quoted name in `button "Place order"`. */
 export function nameOf(target: string | undefined): string {
   return /"(.*)"$/.exec(target ?? '')?.[1] ?? '';

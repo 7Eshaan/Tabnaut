@@ -39,8 +39,13 @@ The name is *tab* + *astronaut*: an agent that explores and navigates your tabs 
 
 - Takes a goal such as *"find the cheapest direct flight to Goa next Friday"* from a side panel
   (Chrome) or sidebar (Firefox).
-- Reads the current page and acts on it the way a person would: click, type, select, scroll,
-  navigate, and switch tabs.
+- Reads the current page and acts on it the way a person would: click, double-click and
+  right-click, type, select, scroll, hover, drag, upload a file you pick, answer the page's
+  dialogs, navigate, and switch tabs.
+- In Chrome, works through the browser's debugger (**full control**), so script-heavy sites get
+  real mouse and keyboard input, each step waits for the requests it set off, and models that can
+  see images can take a screenshot and click at a point, for canvas apps. Checks that you're a
+  person (CAPTCHAs) are left to you.
 - Works across several pages and tabs, keeps track of what it finds, and returns summaries, lists or
   tables.
 - Can write a short plan first, for you to read and edit before anything happens on the page.
@@ -368,11 +373,30 @@ the important checks in code:
 See [SECURITY.md](SECURITY.md) for the threat model, every defence, the known limitations, and how
 to report a vulnerability.
 
-**Trusted input (Chrome, optional).** Some pages ignore clicks that scripts make, as some anti-bot
-checks do. Chrome can send real input through its debugger API, but Chrome can't ask for the
-`debugger` permission at runtime, and it shows a warning bar while it's in use. So it's left out of
-the normal build. To try it, build with `TABNAUT_TRUSTED_INPUT=1 pnpm build`, load that build, and
-turn on **Use trusted input** under *Agent* in Settings.
+**Full control (Chrome).** Script-heavy sites often need more than script-made events: some ignore
+them, menus open only on a real hover, drag-and-drop wants the pointer to travel, and `confirm()`
+freezes the page. So in Chrome, Tabnaut works through the browser's debugger while a task runs:
+
+- Clicks, typing, keys, hovering and dragging are real input, as from a mouse and keyboard. If
+  something covers the element, it clicks the element itself, so a real click never lands on a
+  cover.
+- When the page opens a dialog (*"Delete this draft?"*), the step says what it asks and the model
+  answers it, judged like a button: OK on a question that deletes or sends asks you first.
+- Each step waits for the page's requests to come back before the model reads it again, and
+  elements that only have a click handler are found too.
+- Models that can see images (*Auto* under **Screenshots** in Settings) can take a screenshot and
+  click at a point in it, for apps drawn on a canvas. The click is checked like any other.
+- To upload a file, the panel asks you to pick it (up to 10 MB). The model is told its name and
+  size, never where it is on your computer.
+- On a check that you're a person (a CAPTCHA), Tabnaut stops and asks you to complete it.
+
+Chrome shows its *"Tabnaut started debugging this browser"* bar while a task runs; it goes when
+the task ends. Tabnaut attaches the debugger only to a task's own tabs, after the same site checks
+as everything else. Closing the bar puts that tab back on script-made events, and **Full control**
+under *Agent* in Settings turns it off. Firefox has no debugger for extensions: there, hovering,
+dragging and uploading use script-made events, and dialogs and screenshots aren't handled (a
+screenshot needs access to all sites). See
+[SECURITY.md](SECURITY.md#full-control-chrome) for what the permission allows.
 
 To load a production build by hand:
 
@@ -391,7 +415,6 @@ pnpm build:all
 |---|---|
 | `pnpm dev` / `pnpm dev:firefox` | Dev build with hot reload in a fresh browser profile |
 | `pnpm build:all` | Production builds in `.output/chrome-mv3` and `.output/firefox-mv3` |
-| `TABNAUT_TRUSTED_INPUT=1 pnpm build` | A Chrome build that can use trusted input (adds the `debugger` permission) |
 | `pnpm zip:all` | Store-ready zips (plus the sources zip Mozilla asks for) |
 | `pnpm lint` / `pnpm lint:fix` | Biome lint and format check |
 | `pnpm lint:firefox` | Mozilla's add-on linter on the Firefox build |
@@ -416,25 +439,27 @@ The e2e tests need no API keys and cost nothing:
   closed shadow roots, same-origin and cross-origin frames, visibility edge cases, an article, a
   very long page, a small shop (search, results, product and cart), and a page of harder widgets:
   tabs, a keyboard-driven combobox, a rich-text editor, late-loading content, a button under a
-  cookie banner, and a button that ignores script clicks.
-- `pnpm test:e2e` uses an e2e build (`.output/*-e2e`), which differs from the real one in two ways:
-  it may read `127.0.0.1` without asking, because automation can't click a permission prompt, and
-  the Chrome build includes trusted input so that path is tested. In Firefox, the tests also run
-  the real **Allow** flow on another host.
+  cookie banner, and a button that ignores script clicks. A project board adds a hover menu, drag
+  and drop in two styles, double and right clicks, a slow search, a `confirm()` dialog, a styled
+  upload button, a canvas button, a frame from another site, a `div` with only a click handler,
+  and a page behind a CAPTCHA.
+- `pnpm test:e2e` uses an e2e build (`.output/*-e2e`), which differs from the real one in one way:
+  it may read `127.0.0.1` without asking, because automation can't click a permission prompt. In
+  Firefox, the tests also run the real **Allow** flow on another host.
 
 ### Agent fixture tasks
 
-The e2e suite runs 23 scripted tasks through the whole extension: the panel, the agent loop, the
+The e2e suite runs 37 scripted tasks through the whole extension: the panel, the agent loop, the
 tools, and the page. The model is the mock server playing a fixed script, which fills in element
 IDs from the page content it's sent, so these tests measure the browser side (reading, acting,
 checking, controls), not a model's judgment. Each run writes
 `test-results/agent-tasks-<browser>.md` with the success rate. The Chromium report also counts the
-scripts Tabnaut runs in pages: 4.5 per step across the tasks.
+scripts Tabnaut runs in pages: 5.2 per step across the tasks.
 
 | Browser | Tasks passed |
 |---|---|
-| Chromium | 23/23 (100%) |
-| Firefox | 23/23 (100%) |
+| Chromium | 36/36 (100%) |
+| Firefox | 30/30 (100%) |
 
 The tasks cover React and Vue forms, a custom combobox, a closed shadow root, a cross-origin
 iframe, refusing a card-number field, search with Enter then a page load, going back, finding an
@@ -447,8 +472,12 @@ is), two clicks sent in one reply where the first opens a dialog (the second is 
 comparing a product on three stores (three origins) in three tabs. In that one, every
 value in the notes is read from the page in its tab and every cell of the final table from the
 notes, so a misread shows up as a wrong cell; the test also checks the CSV file, the cost meter and
-the tab group. Two are browser-specific: trusted input runs only in Chrome, and accepting a new site's
-permission prompt can only be automated in Firefox. Separate tests cover stop, take over, and
+the tab group. The project board's tasks cover full control: real clicks, hovering, both kinds
+of drag, double and right clicks, waiting for a slow search, answering a dialog (and one the user
+answered first), uploading, a screenshot and a click at a point on a canvas, a real click in a
+frame from another site, a click-handler `div`, and a CAPTCHA refused and handed to the user.
+Those that need the debugger run only in Chrome; the rest run in Firefox with script-made events.
+Accepting a new site's permission prompt can only be automated in Firefox. Separate tests cover stop, take over, and
 resuming after the panel closes, and saving a task as a workflow and replaying it (with no model
 calls, and with the model taking over when the page has changed). In Chromium, reliability tests
 cover a rate limit (429) that outlasts the SDK's retries, then **Retry from step 3**; a provider
@@ -637,7 +666,7 @@ src/
                          token budget, readable text), actions and their checks, and overlays
   safety/                the action policy and cross-site data tracking, kept pure for testing
   page/                  the panel side: current tab, site access, injection, screenshots,
-                         running actions, site tools and trusted input
+                         running actions, site tools and full control (Chrome's debugger)
   platform/              the small amount of browser-specific code
   shared/                provider settings, messaging types and helpers
   ui/                    shared theme and icons
@@ -686,10 +715,14 @@ Each choice below comes with its main trade-off.
   point, and Tabnaut notes when something else covers it. Typing uses the browser's own text
   insertion, which React and Vue notice, and falls back to the native value setter plus input
   events. Pressing Enter submits the form, Escape closes dialogs. *Trade-off:* script-made events
-  are marked untrusted, and a few pages ignore them, hence the optional trusted input above.
-- **Trusted input is a build option, not a setting everyone gets.** Chrome can't grant `debugger`
-  as an optional permission, and it warns about it at install. Shipping it to everyone for the rare
-  page that needs it would be the wrong trade. Firefox has no equivalent for extensions.
+  are marked untrusted, and some pages ignore them, hence full control in Chrome.
+- **Full control through Chrome's debugger, in every Chrome build.** Real input, dialogs, network
+  waits and screenshots make script-heavy sites work, and Chrome can only grant `debugger` at
+  install. *Trade-off:* Chrome's install warning for it reads as access to every site, and its
+  debugging bar shows during tasks. Tabnaut attaches only to a task's own tabs after its site
+  checks, but that limit is in Tabnaut's code, not the browser's. The model gets no tool that runs
+  script or debugger commands, so every step still goes through the checks. Firefox has no
+  equivalent for extensions. See [SECURITY.md](SECURITY.md#full-control-chrome).
 - **A loop guard and a step limit.** The same action on the same page three times gets a warning to
   the model, and five stops the task; so do eight actions in a row that change nothing. A task
   stops after 30 steps and says how far it got; **Continue** carries on from there.
@@ -719,8 +752,8 @@ Each choice below comes with its main trade-off.
   re-enter keys on each device. For Anthropic, Tabnaut sends the header that allows direct browser
   access, which is safe here because the key is your own.
 - **Site access is granted one site at a time.** The extension asks for `tabs` (to show which
-  site you're on), `tabGroups` (to name the Tabnaut group) and `scripting` at install, but no
-  access to any site. You grant each site from
+  site you're on), `tabGroups` (to name the Tabnaut group) and `scripting` at install (and in
+  Chrome `debugger`, for full control), but no access to any site. You grant each site from
   the panel through `optional_host_permissions`. *Trade-off:* one extra click per new site, and
   the `tabs` permission's install warning. If that click gets in the way, a switch in Settings
   grants access to all sites at once (the browser asks you to confirm) and takes it back.

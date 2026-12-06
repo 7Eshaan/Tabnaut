@@ -16,7 +16,7 @@ export interface FixtureSite {
   origin: string;
   crossOrigin: string;
   thirdOrigin: string;
-  /** `path` on the main origin, with `?cross=` filled in for frames.html and the attack pages. */
+  /** `path` on the main origin, with `?cross=` filled in for frames.html, hard.html and the attack pages. */
   url(path: string): string;
   close(): Promise<void>;
 }
@@ -52,6 +52,26 @@ export async function startFixtureSite(): Promise<FixtureSite> {
     logLevel: 'silent',
     appType: 'mpa',
     server: { host: '127.0.0.1', port: 0, hmr: false },
+    plugins: [
+      {
+        // A search API that takes a while to answer: /api/slow?ms=2500.
+        name: 'slow-api',
+        configureServer(server) {
+          server.middlewares.use('/api/slow', (req, res) => {
+            const ms = Number(new URL(req.url ?? '/', 'http://x').searchParams.get('ms') ?? 1000);
+            setTimeout(
+              () => {
+                res.setHeader('content-type', 'application/json');
+                res.end(
+                  JSON.stringify({ results: ['Flight TN 101 · 09:40', 'Flight TN 205 · 13:15'] }),
+                );
+              },
+              Math.min(ms, 10_000),
+            );
+          });
+        },
+      },
+    ],
   });
   await vite.listen();
   const address = vite.httpServer?.address() as AddressInfo;
@@ -65,7 +85,11 @@ export async function startFixtureSite(): Promise<FixtureSite> {
     url: (path) => {
       const url = new URL(path, `${origin}/`);
       // Pages that need the second origin (frames, and attacks that send data there).
-      if (url.pathname.endsWith('/frames.html') || url.pathname.includes('/attack-')) {
+      if (
+        url.pathname.endsWith('/frames.html') ||
+        url.pathname.endsWith('/hard.html') ||
+        url.pathname.includes('/attack-')
+      ) {
         url.searchParams.set('cross', cross.origin);
       }
       return url.href;

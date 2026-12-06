@@ -8,7 +8,7 @@ import { idOf, readPage } from './perception-helpers';
  * Page actions as shipped, run in plain Chromium and Firefox pages. Each test
  * reads the page, acts by element ID, and checks both what the page did and
  * what the action reported back (the agent's only way to see an effect).
- * Navigation, frames and trusted input need the extension; those are in the
+ * Navigation, frames and full control need the extension; those are in the
  * extension specs.
  */
 const test = base.extend<object, { site: FixtureSite }>({
@@ -177,7 +177,7 @@ test('notes when something covers the target, and reports clicks that do nothing
   await act('tab "Advanced"', { type: 'click' });
   await read();
   // This button ignores script-made clicks; the agent is told nothing happened.
-  const ignored = await act('button "Verify you\'re human"', { type: 'click' });
+  const ignored = await act('button "Confirm with a real click"', { type: 'click' });
   expect(ignored).toMatchObject({ ok: true, changed: false });
   expect(ignored.message).toContain('Nothing visible changed.');
 });

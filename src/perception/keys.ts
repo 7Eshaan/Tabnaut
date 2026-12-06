@@ -1,7 +1,7 @@
 /**
  * Key names the model may use with `press_key`, and what browsers need to
  * describe them: `key`, `code` and the legacy `keyCode` many sites still read.
- * Shared by the in-page key events and Chrome's trusted input.
+ * Shared by the in-page key events and Chrome's real input (full control).
  */
 export interface KeyInfo {
   key: string;

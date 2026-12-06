@@ -87,12 +87,15 @@ a scripted demo model, so they're repeatable.
 | `tabs` | Reads the current tab's address and title to offer "Allow on this site", to tell the model which page the request is about, and to list and switch between the tabs a task uses. |
 | `tabGroups` | Puts the tabs a task opens into one tab group named "Tabnaut", so the user can see and close them together. |
 | `scripting` | Injects Tabnaut's bundled page reader into a page the user has allowed, to read it and perform the step the user asked for, and calls the tools that page offers to agents through the WebMCP standard. |
+| `debugger` (Chrome) | Lets Tabnaut use real mouse and keyboard input on the page while it carries out a step the user asked for, because many script-heavy sites ignore script-made events, menus open only on a real hover, and drag and drop needs real pointer movement. It also lets a step answer the page's own dialogs (`confirm`, `prompt`), wait for the network requests the step set off, find elements with click handlers, and take a screenshot for models that read images. Tabnaut attaches only to the tabs of a task that is running, on sites the user has allowed, and detaches when the task ends; Chrome shows its debugging bar meanwhile. Chrome can't grant this permission at runtime. The user can turn it off in Settings. |
 | Host permission `<all_urls>` (optional) | Requested at runtime for one site at a time, when the user allows it; never at install. Also requested for the address of a model server the user configures, when that server doesn't allow browser requests on its own. All-sites access is requested only when the user turns on "Allow Tabnaut on all sites" in Settings or takes a page screenshot in the inspector, and the switch gives it back. |
 
 **Remote code:** No. All code is in the package. Model replies are treated as data (text, or a
 choice among Tabnaut's fixed tools); they're never run as code. When a page offers tools to agents
 (WebMCP), Tabnaut calls them with a bundled function injected into that page; the tool is the
-site's own code running in its own page, as when a button is clicked. Nothing is loaded into the
+site's own code running in its own page, as when a button is clicked. With full control (Chrome),
+a fixed script bundled in the package is evaluated in the page through the debugger, to find which
+elements have React click handlers; model replies never reach it. Nothing is loaded into the
 extension.
 
 **Data usage** (what to tick):

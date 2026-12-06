@@ -12,7 +12,7 @@
  * Runs in both the panel and the page, so no DOM or extension APIs here.
  */
 import type { ActionFacts } from '@/perception/types';
-import { DOWNLOAD_FILE, nameOf, riskFromName } from './names';
+import { DOWNLOAD_FILE, dropRisk, nameOf, riskFromName } from './names';
 
 function originOf(url: string): string {
   try {
@@ -44,5 +44,7 @@ export function factsDigest(facts: ActionFacts): string {
       ? [originOf(submit.action), submit.method, submit.search, submit.password, submit.fields]
       : null,
     link ? [originOf(link.href), link.download, DOWNLOAD_FILE.test(pathOf(link.href))] : null,
+    facts.humanCheck ?? false,
+    facts.drop === undefined ? null : (dropRisk(facts.drop)?.kind ?? ''),
   ]);
 }

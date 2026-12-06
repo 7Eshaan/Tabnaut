@@ -85,6 +85,10 @@ function fakeHost() {
     switchTab: async () => ok('Switched.'),
     closeTab: async () => ok('Closed.'),
     useSiteTool: async () => ok('Used.'),
+    clickAt: async () => ok('Clicked at the point.'),
+    screenshot: async () => ok('Screenshot of the tab.'),
+    answerDialog: async () => ok('Answered the dialog.'),
+    uploadFile: async () => ok('Uploaded.'),
   };
   return { host, acted };
 }

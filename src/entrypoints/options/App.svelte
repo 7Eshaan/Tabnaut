@@ -6,6 +6,7 @@ import { createModel } from '@/llm/create-model';
 import { describeError } from '@/llm/errors';
 import { listModels } from '@/llm/list-models';
 import { builtInPrice, PRICES_AS_OF } from '@/llm/pricing';
+import { fullControlApi } from '@/page/full-control';
 import {
   hasAllSitesAccess,
   hostOf,
@@ -14,7 +15,6 @@ import {
   requestAllSitesAccess,
   watchPermissions,
 } from '@/page/site-access';
-import { debuggerApi } from '@/page/trusted-input';
 import {
   defaultSettings,
   normaliseBaseURL,
@@ -51,8 +51,8 @@ let allSites = $state(false);
 // The price fields, as typed (empty means "no price of my own").
 let priceIn = $state<number | null>(null);
 let priceOut = $state<number | null>(null);
-// Only builds that include the debugger permission can offer trusted input.
-const canUseTrustedInput = debuggerApi() !== null;
+// Only builds with the debugger permission (Chrome) offer full control.
+const canUseFullControl = fullControlApi() !== null;
 
 const info = $derived(PROVIDERS[selected]);
 const config = $derived(draft.providers[selected]);
@@ -172,12 +172,22 @@ async function saveModel() {
     : `Saved. Tabnaut also needs your OK to reach ${hostOf(result.provider.baseURL)}: choose Test connection and allow it.`;
 }
 
-async function setTrustedInput(event: Event) {
+async function setFullControl(event: Event) {
   const enabled = (event.currentTarget as HTMLInputElement).checked;
   const settings = await loadSettings();
-  settings.agent.trustedInput = enabled;
+  settings.agent.fullControl = enabled;
   await saveSettings(settings);
-  draft.agent.trustedInput = enabled;
+  draft.agent.fullControl = enabled;
+  agentStatus = 'Saved';
+}
+
+async function setScreenshots(event: Event) {
+  const value = (event.currentTarget as HTMLSelectElement).value;
+  const choice = value === 'on' || value === 'off' ? value : 'auto';
+  const settings = await loadSettings();
+  settings.agent.screenshots = choice;
+  await saveSettings(settings);
+  draft.agent.screenshots = choice;
   agentStatus = 'Saved';
 }
 
@@ -508,17 +518,43 @@ async function testConnection() {
         they ended. Kept on this device only, and never sent anywhere. Open it with the journal
         button in the panel, where you can save or clear it.
       </p>
-      {#if canUseTrustedInput}
+      {#if canUseFullControl}
         <label class="toggle">
-          <input type="checkbox" checked={draft.agent.trustedInput} onchange={setTrustedInput}>
-          Use trusted input (Chrome)
+          <input
+            type="checkbox"
+            checked={draft.agent.fullControl}
+            aria-describedby="full-control-hint"
+            onchange={setFullControl}
+            data-testid="full-control"
+          >
+          Full control (Chrome)
         </label>
-        <p class="muted small">
-          Clicks and key presses go through Chrome's debugger, so they look exactly like your own.
-          Helps on sites that ignore script events. Chrome shows a "started debugging this browser"
-          bar while Tabnaut works.
+        <p class="muted small" id="full-control-hint">
+          Tabnaut works through Chrome's debugger: real clicks, typing, hovering and dragging that
+          sites can't tell from yours, the page's own pop-up questions, waiting for pages that load
+          as you go, and screenshots. Chrome shows a "started debugging this browser" bar while a
+          task runs; cancel it to stop this for the task. Off: Tabnaut uses script events, which
+          some sites ignore.
         </p>
       {/if}
+      <div class="field">
+        <label for="screenshots">Screenshots</label>
+        <select
+          id="screenshots"
+          value={draft.agent.screenshots}
+          aria-describedby="screenshots-hint"
+          onchange={setScreenshots}
+          data-testid="screenshots"
+        >
+          <option value="auto">When the model can see images</option>
+          <option value="on">Always</option>
+          <option value="off">Never</option>
+        </select>
+      </div>
+      <p class="muted small" id="screenshots-hint">
+        Lets the model look at the page as an image, for things the page's text leaves out such as
+        charts, maps and canvas. Screenshots go to your model provider like the page text does.
+      </p>
     </section>
 
     <section class="card" aria-labelledby="sites-heading">

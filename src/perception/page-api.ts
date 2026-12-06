@@ -4,10 +4,20 @@
  * `scripting.executeScript`. Pages can't see or call any of it.
  */
 import { factsDigest } from '@/safety/digest';
-import { bringIntoView, ChangeWatch, performAction, pointFor } from './act';
+import {
+  type Armed,
+  arm,
+  bringIntoView,
+  ChangeWatch,
+  finish,
+  locate,
+  performAction,
+  pointFor,
+} from './act';
 import { AgentOverlay } from './agent-overlay';
 import { collect } from './collect';
 import { actionFacts } from './facts';
+import { frameBox, hitAt } from './gestures';
 import { LabelOverlay } from './overlay';
 import { readable } from './readable';
 import { ElementRegistry } from './registry';
@@ -20,7 +30,9 @@ export { API_VERSION };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Actions that press on their element, as a person would click it first: the pointer shows each press. */
-const PRESSES = new Set<PageAction['type']>(['click', 'type', 'select']);
+const PRESSES = new Set<PageAction['type']>(['click', 'type', 'select', 'upload']);
+/** Actions the pointer goes to (and that bring their element into view first). */
+const POINTS = new Set<PageAction['type']>(['click', 'type', 'select', 'upload', 'hover', 'drag']);
 
 /** The answer when the page changed between the safety check and the action. */
 const CHANGED = {
@@ -61,6 +73,8 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
   const documentKey = randomKey();
   const getFrameId = frameIdLookup();
   let watch: ChangeWatch | null = null;
+  /** Real input `prepare` got the page ready for, which `settle` reports on. */
+  let armed: Armed | null = null;
 
   /** Whether what `action` would do still matches the facts its check was based on. */
   const verify = (action: PageAction, expect: string) => {
@@ -85,7 +99,17 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
       const ignore = new Set<Element>();
       if (overlay.host) ignore.add(overlay.host);
       if (agentOverlay.host) ignore.add(agentOverlay.host);
-      return collect(doc, { ...options, registry, documentKey, ignore, getFrameId });
+      // The debugger's click handlers are measured in the top document.
+      const top = win === win?.top;
+      const { clickable, ...rest } = options;
+      return collect(doc, {
+        ...rest,
+        ...(top && clickable ? { clickable } : {}),
+        registry,
+        documentKey,
+        ignore,
+        getFrameId,
+      });
     },
     readable: () => readable(doc),
     showLabels: (labels) => overlay.show(labels),
@@ -103,9 +127,16 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
     },
     observe(id) {
       watch?.finish();
+      armed?.watch.finish();
+      armed = null;
       watch = new ChangeWatch(doc, id === undefined ? null : (registry.resolve(id) ?? null));
     },
     async settle() {
+      if (armed) {
+        const current = armed;
+        armed = null;
+        return finish(current);
+      }
       const current = watch;
       watch = null;
       if (!current) return { ok: true, message: '', changed: false };
@@ -137,6 +168,9 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
 
   /** Checked and run in one go, with nothing in between that the page could use. */
   function runAction(action: PageAction, expect: string | null | undefined, led: boolean) {
+    // Script events instead of the real input `prepare` got ready for.
+    armed?.watch.finish();
+    armed = null;
     if (typeof expect === 'string' && !verify(action, expect)) return Promise.resolve(CHANGED);
     if (led && PRESSES.has(action.type)) agentOverlay.press();
     return performAction({ doc, registry }, action);
@@ -150,13 +184,19 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
     if (action.id === undefined || !label) return false;
     const element = registry.resolve(action.id);
     if (!element) return false;
-    if (PRESSES.has(action.type)) bringIntoView(element);
+    if (POINTS.has(action.type)) bringIntoView(element);
     agentOverlay.highlight(element, label);
     const there = agentOverlay.pointTo(element);
     if (ms > 0) await Promise.all([sleep(ms), there]);
     return true;
   };
 
+  /**
+   * For real input: outlines the element and moves the pointer to it, finds
+   * where the input goes, checks the step still matches what was approved,
+   * gets the page ready (focus, caret) and starts watching, all in one turn,
+   * so the page can't change anything in between. `settle` reports after.
+   */
   async function prepare(
     action: PageAction,
     expect: string | null,
@@ -164,21 +204,45 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
     ms?: number,
   ): Promise<Prepared> {
     const led = await lead(action, label, ms);
-    let point = null;
-    if (action.id !== undefined) {
-      point = api.point(action.id);
-      if (!point) return { ready: false, reason: 'gone' };
-      // Something covers the element: a real click would land on that instead.
-      if (point.covered && action.type === 'click') return { ready: false, reason: 'covered' };
-    }
-    // Checked, then watched from here, in the same turn as the input that follows.
+    const element = action.id === undefined ? null : (registry.resolve(action.id) ?? null);
+    if (action.id !== undefined && !element) return { ready: false, reason: 'gone' };
+    const located = locate({ doc, registry }, element, action);
+    if (!located.ready) return located;
     if (expect !== null && !verify(action, expect)) return { ready: false, reason: 'changed' };
-    // Trusted input clicks right after this answers.
-    if (led && action.type === 'click') agentOverlay.press();
-    if (action.type === 'press_key' && action.id !== undefined) api.focus(action.id);
-    api.observe(action.id);
-    return { ready: true, point };
+    const ready = arm({ doc, registry }, element, action);
+    if (typeof ready === 'string') return { ready: false, reason: 'failed', message: ready };
+    watch?.finish();
+    watch = null;
+    armed?.watch.finish();
+    armed = ready;
+    // The real input comes right after this answers.
+    if (led && PRESSES.has(action.type)) agentOverlay.press();
+    return located;
   }
+
+  /**
+   * Hides (or shows again) Tabnaut's marks on the page, so a screenshot shows
+   * the page alone. Answers once the page has drawn without them, with the
+   * viewport's size.
+   */
+  const conceal = (hidden: boolean): Promise<{ width: number; height: number }> => {
+    for (const host of [overlay.host, agentOverlay.host]) {
+      (host as HTMLElement | null)?.style.setProperty('visibility', hidden ? 'hidden' : 'visible');
+    }
+    const win = doc.defaultView;
+    const size = { width: win?.innerWidth ?? 0, height: win?.innerHeight ?? 0 };
+    return new Promise((resolve) => {
+      let done = false;
+      const answer = () => {
+        if (done) return;
+        done = true;
+        resolve(size);
+      };
+      // Two frames: the change is drawn. Hidden tabs don't draw, hence the timer.
+      win?.requestAnimationFrame(() => win.requestAnimationFrame(answer));
+      setTimeout(answer, 120);
+    });
+  };
 
   function run(request: PageRequest): unknown {
     switch (request.op) {
@@ -202,6 +266,12 @@ export function createPerceptionApi(doc: Document = document): PerceptionApi {
         return prepare(request.action, request.expect, request.highlight, request.leadMs);
       case 'settle':
         return api.settle();
+      case 'elementAt':
+        return { ...hitAt(doc, request.point, (element) => registry.idFor(element)), documentKey };
+      case 'frameBox':
+        return frameBox(doc, request.match, request.inner, getFrameId);
+      case 'conceal':
+        return conceal(request.hidden);
       case 'working':
         api.working(request.state);
         return true;
