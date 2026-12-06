@@ -19,9 +19,11 @@
 (Nemotron 3 Ultra) choosing every step. Nothing is scripted; waiting for the model is shortened.
 More <a href="#on-real-websites">on real websites</a>.</sub></p>
 
-> **Status: v0.5.0.** Tabnaut carries out tasks across several tabs: it reads pages, clicks, types,
-> chooses options, scrolls, follows links, opens sites side by side, keeps notes of what it finds,
-> and returns results as a table you can copy or save. A task that went well can be saved as a
+> **Status: v0.6.0.** Tabnaut carries out tasks across several tabs: it reads pages, clicks, types,
+> chooses options, scrolls, hovers, drags, uploads a file you pick, answers the page's dialogs,
+> follows links, opens sites side by side, keeps notes of what it finds, and returns results as a
+> table you can copy or save. In Chrome it works through the browser's debugger, so script-heavy
+> sites get real mouse and keyboard input, and it leaves CAPTCHAs to you. A task that went well can be saved as a
 > workflow and run again, without the model when the page hasn't changed, asking for new values
 > such as an email each time if you like. With **Plan first** on, it writes a short plan for you to
 > review and edit before it acts. Pages that offer tools to agents through WebMCP can be used
@@ -127,7 +129,9 @@ Download the zip for your browser from the
 [latest release](https://github.com/7Eshaan/Tabnaut/releases/latest).
 
 - **Chrome 148+:** unzip `tabnaut-<version>-chrome.zip`, open `chrome://extensions`, turn on
-  *Developer mode*, choose *Load unpacked*, and pick the unzipped folder.
+  *Developer mode*, choose *Load unpacked*, and pick the unzipped folder. While a task runs,
+  Chrome shows a bar saying Tabnaut started debugging the browser: that's
+  [full control](#safety), and it goes when the task ends.
 - **Firefox 140+:** until the add-on is signed on Firefox Add-ons, Firefox only loads it for the
   current session: open `about:debugging#/runtime/this-firefox`, choose *Load Temporary Add-on*,
   and pick `tabnaut-<version>-firefox.zip`.
@@ -829,6 +833,7 @@ Each choice below comes with its main trade-off.
 | 6 | Evaluation suite across models and browsers | ✅ Done |
 | 7 | Polish and release | ✅ Done |
 | 8 | Stretch: saved workflows, planning, WebMCP | 🟡 Saved workflows, WebMCP and planning done |
+| 9 | Full control: real input through Chrome's debugger, dialogs, uploads, screenshots | ✅ Done |
 
 ## Privacy
 

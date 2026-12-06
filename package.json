@@ -1,6 +1,6 @@
 {
   "name": "tabnaut",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "An open-source browser agent for Chrome and Firefox that carries out tasks on live web pages.",
   "license": "MIT",

@@ -2,8 +2,8 @@
 
 **Effective:** 6 December 2026. Applies to Tabnaut 0.1.0 and later, in Chrome and Firefox. The
 parts on saved workflows and site tools apply from 0.2.0, the first release that has them, and
-the parts on plans, fill-in values and the journal from 0.4.0. The parts on full control,
-screenshots sent to the model, dialogs and uploads apply from the first release after 0.5.0.
+the parts on plans, fill-in values and the journal from 0.4.0, and the parts on full control,
+screenshots sent to the model, dialogs and uploads from 0.6.0.
 
 Tabnaut is a browser extension that carries out tasks on web pages using an AI model **you**
 choose. It has no server of its own and no accounts. Nobody behind Tabnaut can see what you do with
