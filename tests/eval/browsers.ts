@@ -25,6 +25,8 @@ export interface EvalSession {
   setSettings(settings: Settings): Promise<void>;
   /** Opens `url` in a tab and the panel pinned to it. */
   open(url: string): Promise<void>;
+  /** Adds a site to the next task's sites, with the panel's "Add site". */
+  addSite(address: string): Promise<void>;
   send(text: string): Promise<void>;
   replyStatus(): Promise<string | null>;
   prompt(): Promise<PanelPrompt | null>;
@@ -95,6 +97,16 @@ class ChromiumSession implements EvalSession {
     if (tabId === undefined) throw new Error(`No tab for ${url}`);
     this.#panel = await this.#context.newPage();
     await this.#panel.goto(`chrome-extension://${this.#id}/sidepanel.html?tab=${tabId}`);
+  }
+
+  async addSite(address: string) {
+    const group = this.#ui.getByTestId('task-sites');
+    const chips = group.getByTestId('task-site');
+    const before = await chips.count();
+    await group.getByTestId('add-site').click();
+    await group.getByTestId('task-site-input').fill(address);
+    await group.getByTestId('task-site-input').press('Enter');
+    await chips.nth(before).waitFor();
   }
 
   async send(text: string) {
@@ -225,6 +237,21 @@ class FirefoxSession implements EvalSession {
     );
     if (tabId === null) throw new Error(`No tab for ${url}`);
     await this.#driver.get(this.#url(`sidepanel.html?tab=${tabId}`));
+  }
+
+  async addSite(address: string) {
+    const chips = By.css('[data-testid="task-site"]');
+    const before = (await this.#driver.findElements(chips)).length;
+    await this.#driver.findElement(By.css('[data-testid="add-site"]')).click();
+    const field = await this.#driver.wait(
+      until.elementLocated(By.css('[data-testid="task-site-input"]')),
+      5_000,
+    );
+    await field.sendKeys(address, Key.ENTER);
+    await this.#driver.wait(
+      async () => (await this.#driver.findElements(chips)).length > before,
+      5_000,
+    );
   }
 
   async send(text: string) {

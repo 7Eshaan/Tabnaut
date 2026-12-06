@@ -6,6 +6,12 @@ All notable changes to Tabnaut. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-06
+
+Each task keeps to the sites you give it, a journal of tasks on your device, plans to review before
+a task acts, saved workflows that ask for new values on each run, and the fixes from a full review:
+stricter checks, tasks that survive errors, fewer calls into the page and a clearer panel.
+
 ### Added
 
 - **Sites for each task.** Above the message box, "Tasks can use" shows the sites a task may use:
@@ -18,6 +24,12 @@ All notable changes to Tabnaut. The format follows
   Save one task or all of them as JSON or Markdown, or clear the journal. It's kept on this
   device only; values you fill in for a saved workflow are never kept. Turn it off in Settings
   (*Keep a journal of tasks*).
+- **Plan first**, a switch in the message box: for longer tasks, Tabnaut reads the page and writes
+  a short plan before it acts. Edit, add or remove steps, then run it or cancel. The task ticks
+  steps off as it goes, and risky steps still ask first. Off by default.
+- **Ask each time** for a saved workflow's typing steps: when saving, mark a value such as an email
+  to be filled in on each run instead of saved. *Run* asks for it first, and the workflow types it.
+  Where the request had the typed text, the saved request gets the value's name instead.
 - **Retry from step N** and **Continue**: a task that stops with an error (a rate limit, a dropped
   connection), at the step limit, going in circles or with no answer keeps its steps. Retry or
   continue from where it stopped, or type a message to carry on.
@@ -41,8 +53,8 @@ All notable changes to Tabnaut. The format follows
   site as one link, and one line on what Tabnaut asks about.
 - Steps are numbered, with an icon for each kind, and the list folds into "12 steps · 0:48" when
   the task ends. Notes from Tabnaut are upright, above the steps they explain. The status line
-  shows the time taken instead of a pulsing dot, with tokens and cost on a line below, and "Waiting for the model…" (then the
-  provider's name after 5 seconds) replaces "Thinking…".
+  shows the time taken instead of a pulsing dot, with tokens and cost on a line below, and
+  "Waiting for the model…" (then the provider's name after 5 seconds) replaces "Thinking…".
 - Settings save as you change them, with "Saved" by each section's heading, and the Save button
   is gone. A provider that still needs a key or your OK isn't switched to until it's ready. The
   page goes Model, Agent, Sites, About, with **Test connection** under the model fields.
@@ -63,7 +75,7 @@ All notable changes to Tabnaut. The format follows
 - Site tools (WebMCP) work on Chrome 149 to 154, which take a tool's input as text, and on
   Chrome 160, which changes how pages list their tools. **Stop** now stops a site tool that's
   still running.
-- Each step makes less than half as many calls into the page (4.3 instead of 10.2 in the test
+- Each step makes less than half as many calls into the page (4.5 instead of 10.2 in the test
   tasks): Tabnaut is added to a page once, highlights and acts in one call, and lists site tools
   once per page.
 
@@ -74,7 +86,6 @@ All notable changes to Tabnaut. The format follows
   through. Tasks on any site work as before.
 - A resumed task still knows which site each piece of text came from, and so does a follow-up
   task in the same chat: a code from an earlier answer asks before it goes to another site.
-
 - Key presses get the same checks as typing and clicking. A key that types into a password, card
   or one-time-code field is refused, even one digit at a time. Enter and Space count as clicks with
   or without Ctrl, Alt, Shift or Cmd, and Ctrl+Enter or Cmd+Enter, which send in many web apps,
@@ -93,19 +104,6 @@ All notable changes to Tabnaut. The format follows
   include text from others is labelled so.
 - Two site tools with the same name on one page, or tools a page passes on from another site in a
   frame, aren't used.
-
-## [0.4.0] - 2026-12-05
-
-Plans to review before a task acts, and saved workflows that ask for new values on each run.
-
-### Added
-
-- **Plan first**, a switch in the message box: for longer tasks, Tabnaut reads the page and writes
-  a short plan before it acts. Edit, add or remove steps, then run it or cancel. The task ticks
-  steps off as it goes, and risky steps still ask first. Off by default.
-- **Ask each time** for a saved workflow's typing steps: when saving, mark a value such as an email
-  to be filled in on each run instead of saved. *Run* asks for it first, and the workflow types it.
-  Where the request had the typed text, the saved request gets the value's name instead.
 
 ## [0.3.1] - 2026-12-05
 

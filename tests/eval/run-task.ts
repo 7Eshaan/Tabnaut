@@ -41,6 +41,7 @@ export async function runEvalTask(
   };
   await session.setSettings(settings);
   await session.open(startUrl);
+  for (const site of task.sites ?? []) await session.addSite(fillPrompt(site, vars));
   proxy.reset();
 
   const started = Date.now();

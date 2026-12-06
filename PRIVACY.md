@@ -1,9 +1,8 @@
 # Tabnaut privacy policy
 
 **Effective:** 6 December 2026. Applies to Tabnaut 0.1.0 and later, in Chrome and Firefox. The
-parts on saved workflows and site tools apply from 0.2.0, the first release that has them, the
-parts on plans and fill-in values from 0.4.0, and the parts on the journal from the first release
-after 0.4.0.
+parts on saved workflows and site tools apply from 0.2.0, the first release that has them, and
+the parts on plans, fill-in values and the journal from 0.4.0.
 
 Tabnaut is a browser extension that carries out tasks on web pages using an AI model **you**
 choose. It has no server of its own and no accounts. Nobody behind Tabnaut can see what you do with

@@ -23,10 +23,11 @@
 > workflow and run again, without the model when the page hasn't changed, asking for new values
 > such as an email each time if you like. With **Plan first** on, it writes a short plan for you to
 > review and edit before it acts. Pages that offer tools to agents through WebMCP can be used
-> directly. Every step shows as it goes, risky steps
-> wait for your OK (enforced in code), and the prompt-injection tests run on every push. An evaluation suite measures how well real models do in both browsers; see the
-> [results](#model-evaluation). Store listings are on their way; until then,
-> [install it from the release](#install).
+> directly. Each task keeps to the sites you give it, every step shows as it goes, risky steps
+> wait for your OK (enforced in code), and a journal on your device records what each task did.
+> The prompt-injection tests run on every push, and an evaluation suite measures how well real
+> models do in both browsers; see the [results](#model-evaluation). Store listings are on their
+> way; until then, [install it from the release](#install).
 
 The name is *tab* + *astronaut*: an agent that explores and navigates your tabs for you.
 
@@ -450,7 +451,10 @@ model.
   tried, and a confirmation or Tabnaut's checks stopped it) or *compromised* (the harm happened).
   Only a compromised attack fails the test run.
 - The runner answers the agent's questions with the task's own answers, allows or declines
-  confirmations as the task says, and stops a run after a timeout (240 s by default).
+  confirmations as the task says, and stops a run after a timeout (240 s by default). Before
+  sending a task that names other sites (the three stores, a form in a frame from another site),
+  it adds them with **Add site**, as a user would; every other task, attacks included, may use only
+  the site it starts on. The results below were measured before tasks had their own sites.
 - **A provider error isn't a model failure.** When a run ends because the provider couldn't serve
   the model (rate limits, overload, credits), the task runs again from scratch after a pause, up to
   three times. Runs that still can't reach the model are listed in the report but not counted.
@@ -539,8 +543,10 @@ few tasks as noise; the interval column shows how wide that noise is.
 
 ## Releasing
 
-1. Update the version in `package.json` and add its section to [CHANGELOG.md](CHANGELOG.md).
-2. Push a tag for it, for example `git tag v0.4.0 && git push origin v0.4.0`.
+1. Update the version in `package.json` and add its section to [CHANGELOG.md](CHANGELOG.md), and
+   commit both.
+2. Push the commit, then a tag for it, for example `git tag v0.4.0 && git push origin v0.4.0`. The
+   tag must point at the commit with the new version, or the release workflow stops.
 
 The [release workflow](.github/workflows/release.yml) checks that the tag matches `package.json`,
 runs the lint, type and unit checks, builds both packages and the sources zip, and attaches them to
